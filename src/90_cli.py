@@ -18,6 +18,8 @@ def cli(argv):
     p.add_argument("--writable", action="append", default=[], metavar="NAME",
                    help="with --writable-data, only if needed: copy this file or folder (a path inside the program folder) instead of linking it, "
                         "for a program that changes a big file in place; repeatable")
+    p.add_argument("--mime", action="append", default=[], metavar="TYPE",
+                   help="offer the app for files of this kind, given as an extension (pdf) or a MIME type (application/pdf), and pass them to the program; repeatable (default: the ones the program's own .desktop file lists)")
     p.add_argument("--out", default=".", help="folder for the result (default: here)")
     p.add_argument("--sandbox", action="store_true", help="run appimagetool (or the test run) inside bubblewrap")
     p.add_argument("--try", dest="try_first", action="store_true",
@@ -43,6 +45,9 @@ def cli(argv):
     if not a.source: p.error("the following arguments are required: source")
     if not is_package(a.source):
         a.category = a.category or "Utility"
+        if not a.mime and os.path.isdir(a.source):
+            a.mime = folder_mime(a.source)
+            if a.mime: print(f"File types found in the folder: {', '.join(a.mime)}", file=sys.stderr)
         return cli_run(a)
     with tempfile.TemporaryDirectory(prefix="satchel-pkg-") as t:
         root = f"{t}/root"
@@ -56,7 +61,7 @@ def cli(argv):
             print("No program was found inside that file.", file=sys.stderr)
             return 1
         a.name, a.exe = a.name or info["name"] or hint, a.exe or info["exe"]
-        a.icon, a.comment = a.icon or info["icon"], a.comment or info["comment"]
+        a.icon, a.comment, a.mime = a.icon or info["icon"], a.comment or info["comment"], a.mime or info["mime"]
         a.category, a.terminal = a.category or info["category"] or "Utility", a.terminal or info["terminal"]
         print(f"From the package or archive: program {a.exe}, name {a.name}" + (f", icon {os.path.relpath(a.icon, root)}" if a.icon else ""),
               file=sys.stderr)
@@ -78,7 +83,7 @@ def cli_run(a):
         if a.icon: print(f"Icon found in the folder: {a.icon}", file=sys.stderr)
     try:
         if a.dry_run:
-            ident, desktop, apprun = preview(a.source, name, a.exe, a.icon, a.category, a.terminal, a.version, a.comment, a.bundle_libs, data)
+            ident, desktop, apprun = preview(a.source, name, a.exe, a.icon, a.category, a.terminal, a.version, a.comment, a.bundle_libs, data, a.mime)
             print(f"--- {ident}.desktop ---\n{desktop}\n--- AppRun ---\n{apprun}", end="")
             if note: print(note, file=sys.stderr)
             return 0
@@ -87,7 +92,7 @@ def cli_run(a):
             print(text)
             if note: print(note, file=sys.stderr)
             return 0 if ok else 1
-        print(build(a.source, name, a.exe, a.icon, a.category, a.terminal, os.path.abspath(a.out), None, a.sandbox, a.version, log, None, a.comment, a.bundle_libs, data))
+        print(build(a.source, name, a.exe, a.icon, a.category, a.terminal, os.path.abspath(a.out), None, a.sandbox, a.version, log, None, a.comment, a.bundle_libs, data, a.mime))
     except BuildError as e:
         print(e, file=sys.stderr)
         return 1

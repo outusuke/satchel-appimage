@@ -336,9 +336,26 @@ def parse_desktop(path):
     return out
 
 
+def mime_list(value):
+    """The file types in a MimeType= value. Web-link handlers (x-scheme-handler/...) do not take files, so they are left out."""
+    return [m for m in value.split(";") if "/" in m and not m.startswith("x-scheme-handler/")]
+
+
+def folder_mime(folder, depth=4):
+    """The file types listed by the first .desktop file inside folder that has a MimeType= line."""
+    base = os.path.realpath(folder)
+    for root, dirs, files in os.walk(base):
+        if root[len(base):].count(os.sep) >= depth: dirs[:] = []
+        for fn in sorted(files):
+            if not fn.endswith(".desktop"): continue
+            found = mime_list(parse_desktop(os.path.join(root, fn)).get("MimeType", ""))
+            if found: return found
+    return []
+
+
 def package_info(root, hint=""):
     """What an unpacked package says about itself: its programs (usr/bin, usr/games, opt), the one to start, and the
-    name, description, category, terminal flag and icon from its .desktop file. Missing things are '' or None."""
+    name, description, category, terminal flag, file types and icon from its .desktop file. Missing things are '' or None."""
     root = os.path.realpath(root)
     every = find_executables(root)
     exes = [e for e in every if e.startswith(("usr/bin/", "usr/games/", "opt/"))] or every
@@ -363,4 +380,5 @@ def package_info(root, hint=""):
         if icon: break
     category = next((CATEGORY_MAP[c] for c in entry.get("Categories", "").split(";") if c in CATEGORY_MAP), "")
     return {"exes": exes, "exe": exe, "name": entry.get("Name", ""), "comment": entry.get("Comment", ""),
-            "category": category, "terminal": entry.get("Terminal", "").lower() == "true", "icon": icon}
+            "category": category, "terminal": entry.get("Terminal", "").lower() == "true", "icon": icon,
+            "mime": mime_list(entry.get("MimeType", ""))}

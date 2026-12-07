@@ -578,6 +578,38 @@ class Logic(unittest.TestCase):
         self.assertNotIn("Comment=", get(f"{self.t}/AD2/t2.desktop"))
         with self.assertRaises(BuildError): M["make_appdir"](script(f"{self.t}/t3", ""), "t3", "", None, "Utility", False, f"{self.t}/AD3", "", "a\nb")
 
+    def test_mime_types_go_into_the_desktop_file(self):
+        plain = M["desktop_file"]("a", "A", "Utility", False)
+        self.assertIn("Exec=a\n", plain); self.assertNotIn("MimeType", plain)
+        text = M["desktop_file"]("a", "A", "Utility", False, "", "", ["application/pdf", " text/*", ".PNG"])
+        self.assertIn("Exec=a %F\n", text); self.assertIn("MimeType=application/pdf;text/*;image/png;\n", text)
+        for bad in ("xyzzy", "a/b;c", "text/plain\nExec=x"):
+            with self.assertRaises(BuildError): M["desktop_file"]("a", "A", "Utility", False, "", "", [bad])
+
+    def test_file_types_are_read_from_the_programs_desktop_file(self):
+        self.assertEqual(M["mime_list"]("application/pdf;x-scheme-handler/http;text/plain;"), ["application/pdf", "text/plain"])
+        d = self.prog_folder(); os.makedirs(f"{d}/share")
+        put(f"{d}/share/app.desktop", "[Desktop Entry]\nName=App\nMimeType=image/png;x-scheme-handler/web;\n")
+        self.assertEqual(M["folder_mime"](d), ["image/png"])
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err): code = M["cli"]([d, "--exe", "bin/run", "--dry-run"])
+        self.assertEqual(code, 0); self.assertIn("MimeType=image/png;", out.getvalue()); self.assertIn("found in the folder", err.getvalue())
+        self.assertEqual(M["folder_mime"](self.t + "/nothing-here"), [])
+
+    def test_a_package_gives_its_file_types(self):
+        root = f"{self.t}/root"; os.makedirs(f"{root}/usr/bin"); os.makedirs(f"{root}/usr/share/applications")
+        script(f"{root}/usr/bin/fox", "exit 0\n")
+        put(f"{root}/usr/share/applications/fox.desktop", DESKTOP.decode() + "MimeType=text/html;x-scheme-handler/https;\n")
+        self.assertEqual(M["package_info"](root, "fox")["mime"], ["text/html"])
+
+    def test_cli_mime_shows_in_the_dry_run(self):
+        prog, out, err = self.prog_folder(), io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = M["cli"]([prog, "--exe", "bin/run", "--mime", "pdf", "--dry-run"])
+        self.assertEqual(code, 0); self.assertIn("MimeType=application/pdf;", out.getvalue())
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            self.assertEqual(M["cli"]([prog, "--exe", "bin/run", "--mime", "xyzzy", "--dry-run"]), 1)
+
     def test_preview_matches_what_a_build_writes_and_copies_nothing(self):
         prog = self.prog_folder(); ad = f"{self.t}/AD"
         ident, desktop, apprun = M["preview"](prog, "My App", "bin/run", None, "Utility", True, "2.0", "hello")
@@ -1222,6 +1254,18 @@ class Window(unittest.TestCase):
         self.assertEqual(self.alerts[-1].kw["heading"], "Files that will be made")
         for want in ("prev.desktop", "Exec=prev", "Comment=hello", "exec "): self.assertIn(want, self.body(self.alerts[-1]))
         self.w.name_row.set_text("  "); self.w.preview_it(); self.assertEqual(self.alerts[-1].kw["heading"], "Can't preview it")
+
+    def test_file_types_go_into_the_preview(self):
+        self.w.set_source(self.folder("prev")); self.w.mime_row.set_text("pdf, .png;txt")
+        self.w.preview_it(); self.assertIn("MimeType=application/pdf;image/png;text/plain;", self.body(self.alerts[-1]))
+        self.w.mime_row.set_text("xyzzy"); self.w.preview_it(); self.assertEqual(self.alerts[-1].kw["heading"], "Can't preview it")
+
+    def test_file_types_follow_the_program_but_never_replace_typed_ones(self):
+        a, b = self.folder("a"), self.folder("b")
+        put(f"{a}/a.desktop", "[Desktop Entry]\nMimeType=application/pdf;\n")
+        self.w.set_source(a); self.assertEqual(self.w.mime_row.get_text(), "application/pdf")
+        self.w.set_source(b); self.assertEqual(self.w.mime_row.get_text(), "")            # not stuck on the first program's types
+        self.w.mime_row.set_text("png"); self.w.set_source(a); self.assertEqual(self.w.mime_row.get_text(), "png")
 
     def test_a_build_ends_with_a_done_message_that_can_show_the_folder(self):
         import time as _t

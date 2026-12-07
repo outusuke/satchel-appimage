@@ -47,11 +47,13 @@ compressed with zstd, so they need `zstd` like a `.zst` archive does (unless Pyt
 
     satchel PROGRAM [--name N] [--exe E] [--icon I] [--category C] [--version V] [--comment T]
                          [--terminal] [--bundle-libs]
-                         [--writable-data [--writable NAME]...] [--out DIR] [--sandbox] [--try [--seconds S]] [--dry-run] [-v]
+                         [--writable-data [--writable NAME]...] [--mime TYPE]... [--out DIR] [--sandbox] [--try [--seconds S]] [--dry-run] [-v]
 
 If you give a folder and no icon, the most likely one inside it is used (it follows the `Icon=` line of a `.desktop` file there, then the file and folder names, then the size). In the window, when a folder holds several programs, the one named like the folder is chosen to start first.
 
 A program, or a folder it sits in, that is a symbolic link leading outside the packed folder is refused, since the link would not be packed.
+
+`--mime` (repeatable, for example `--mime pdf` or `--mime application/pdf`; the window has a **Files it can open** box that takes extensions separated by commas) adds a `MimeType=` line and `%F` to the desktop file (by default the types are read from the package's or folder's own `.desktop` file, and the window fills the box in the same way), so the file manager offers the app for those files and hands them to the program.
 
 `--dry-run` prints the files that would be made and builds nothing. `--try` only starts the program to see that it works.
 
