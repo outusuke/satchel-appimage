@@ -965,6 +965,10 @@ class Logic(unittest.TestCase):
         src = script(f"{self.t}/s", "exit 0\n"); _, entry, _ = M["install_self"](src, f"{self.t}/b", f"{self.t}/a")
         self.assertIn("MimeType=application/vnd.debian.binary-package;", get(entry))
 
+    def test_menu_entry_offers_open_with_for_rpm_files(self):
+        src = script(f"{self.t}/s", "exit 0\n"); _, entry, _ = M["install_self"](src, f"{self.t}/b", f"{self.t}/a")
+        self.assertIn("application/x-rpm;", get(entry))
+
     def test_cli_install_and_uninstall(self):
         M["SELF_BIN"], M["SELF_APPS"], M["__file__"] = f"{self.t}/b", f"{self.t}/a", script(f"{self.t}/satchel", "exit 0\n")
         out = io.StringIO()
