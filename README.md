@@ -14,6 +14,11 @@ runs only where those libraries exist (the program warns you about libraries it 
 - optional: `zstd` (only for `.zst` packages and archives, unless Python is 3.14 or newer)
 - optional: `bubblewrap` (sandboxed builds and test runs), `unsquashfs` from squashfs-tools (to unpack an AppImage-form appimagetool)
 
+## Download
+
+Every GitHub release has `Satchel-VERSION-x86_64.AppImage`, built by Satchel itself. It holds only the script, so the system still needs
+Python 3, PyGObject, GTK 4 and libadwaita (see above).
+
 ## Window
 
 Run `satchel`. Drop a program, folder or icon on the window, or use the buttons.
@@ -77,6 +82,12 @@ links that lead out of the unpacked folder are removed.
 `satchel` is built from the fragments in `src/` (named `NN_name.py`, joined in name order; a fragment may only use names from its own or a lower-numbered one).
 Edit `src/`, then run `python3 build.py` to rewrite `satchel`; `python3 build.py --check` fails if `satchel` is not exactly what `src/` builds.
 The build refuses to run when the layer rule is broken. The installable program is still the single file `satchel`.
+
+## Releases
+
+Pushing a tag such as `v1.2` runs the tests, builds the AppImage with `satchel` and attaches it to the release for that tag (created if missing).
+On GitHub you can also start it from Actions, release, Run workflow, and type the tag; the release and tag are created for you.
+Set `APP_VERSION` in `src/10_core.py` to match before releasing.
 
 ## Tests
 
