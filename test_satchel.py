@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Tests for satchel's build logic (no GTK and no real appimagetool needed):   python3 test_satchel.py
-import contextlib, io, os, shutil, stat, struct, subprocess, tarfile, tempfile, threading, time, unittest, zipfile
+import bz2, contextlib, gzip, io, lzma, os, shutil, stat, struct, subprocess, tarfile, tempfile, threading, time, unittest, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -52,6 +52,25 @@ def make_deb(path, files, compress="xz"):
         out += (name + "/").ljust(16).encode() + b"0".ljust(12) + b"0".ljust(6) + b"0".ljust(6) + b"100644".ljust(8) \
                + str(len(data)).ljust(10).encode() + b"`\n" + data + (b"\n" if len(data) % 2 else b"")
     with open(path, "wb") as f: f.write(out)
+    return path
+
+
+def make_rpm(path, entries, compress="xz"):
+    """A real .rpm: lead, a signature header that needs padding, a main header, then the compressed cpio payload.
+    entries: [(name, mode, data, nlink, inode)]; hard links carry their data in the last entry, as rpm writes them."""
+    cpio = b""
+    for name, mode, data, nlink, ino in entries + [("TRAILER!!!", 0, b"", 1, 0)]:
+        nm = name.encode() + b"\0"
+        cpio += (b"070701" + b"".join(b"%08X" % v for v in (ino, mode, 0, 0, nlink, 0, len(data), 1, 0, 0, 0, len(nm), 0))
+                 + nm + b"\0" * (-(110 + len(nm)) % 4) + data + b"\0" * (-len(data) % 4))
+    if compress == "zst":
+        with open(path + ".cpio", "wb") as f: f.write(cpio)
+        subprocess.run(["zstd", "-q", "-f", "-o", path + ".zst", path + ".cpio"], check=True)
+        payload = get(path + ".zst", "rb")
+    else: payload = {"xz": lzma.compress, "gz": gzip.compress, "bz2": bz2.compress, "none": bytes}[compress](cpio)
+    signature = b"\x8e\xad\xe8\x01" + bytes(4) + struct.pack(">II", 1, 4) + bytes(16) + bytes(4)
+    with open(path, "wb") as f: f.write(b"\xed\xab\xee\xdb" + bytes(92) + signature + bytes(-(96 + len(signature)) % 8)
+                                        + b"\x8e\xad\xe8\x01" + bytes(4) + struct.pack(">II", 0, 0) + payload)
     return path
 
 
@@ -711,7 +730,6 @@ class Logic(unittest.TestCase):
         self.assertTrue(os.path.isfile(f"{root}/usr/bin/ok"))
         put(f"{self.t}/no.deb", "not a deb")
         with self.assertRaisesRegex(BuildError, "not a .deb"): M["unpack_package"](f"{self.t}/no.deb", f"{self.t}/r2")
-        with self.assertRaisesRegex(BuildError, "Only .deb"): M["unpack_package"](f"{self.t}/x.rpm", f"{self.t}/r3")
 
     def zip_with_links(self, path, links):
         with zipfile.ZipFile(path, "w") as zf:
@@ -773,6 +791,41 @@ class Logic(unittest.TestCase):
         plain = M["apprun_script"]("a", "run", [])
         self.assertNotIn("XDG_DATA_DIRS", plain); self.assertNotIn("APP=", plain)         # an ordinary folder is unchanged
         self.assertIn('"$HERE"/usr/lib', M["apprun_script"]("a", "run", [], False, True))
+
+    def sample_rpm(self, compress="xz"):
+        M["placeholder_icon"](f"{self.t}/ic.png")
+        return make_rpm(f"{self.t}/fox-1.0-1.fc40.x86_64.rpm", [
+            ("./usr/share/fox", 0o040755, b"", 2, 6),
+            ("./usr/bin/fox", 0o100755, b"#!/bin/sh\necho fox\n", 1, 1), ("./usr/share/applications/fox.desktop", 0o100644, DESKTOP, 1, 2),
+            ("./usr/share/icons/hicolor/256x256/apps/fox.png", 0o100644, get(f"{self.t}/ic.png", "rb"), 1, 3),
+            ("./usr/bin/foxlink", 0o120777, b"/usr/bin/fox", 1, 4),
+            ("./usr/share/fox/a.txt", 0o100644, b"", 2, 5), ("./usr/share/fox/b.txt", 0o100644, b"shared", 2, 5)], compress)
+
+    def test_unpack_rpm_and_read_the_package(self):
+        for comp in ("xz", "gz", "bz2", "none") + (("zst",) if shutil.which("zstd") else ()):
+            root = f"{self.t}/root-{comp}"
+            M["unpack_package"](self.sample_rpm(comp), root)
+            self.assertTrue(os.access(f"{root}/usr/bin/fox", os.X_OK), comp)
+            self.assertEqual(os.readlink(f"{root}/usr/bin/foxlink"), "fox")
+            self.assertEqual((get(f"{root}/usr/share/fox/a.txt"), get(f"{root}/usr/share/fox/b.txt")), ("shared", "shared"))
+        info = M["package_info"](root, "fox")
+        self.assertEqual((info["exe"], info["name"], info["category"]), ("usr/bin/fox", "Fox Browser", "Network"))
+        self.assertEqual(info["icon"], f"{root}/usr/share/icons/hicolor/256x256/apps/fox.png")
+        self.assertTrue(M["is_package"](f"{self.t}/fox-1.0-1.fc40.x86_64.rpm")); self.assertEqual(M["package_hint"]("/x/fox-1.0-1.fc40.x86_64.rpm"), "fox")
+
+    def test_unpacking_an_rpm_never_writes_outside_the_folder_and_refuses_damaged_files(self):
+        evil = make_rpm(f"{self.t}/evil.rpm", [("../../escaped.txt", 0o100644, b"x", 1, 1), ("./usr/bin/ok", 0o100755, b"#!/bin/sh\n", 1, 2),
+                                              ("./usr/lib/up", 0o120777, b"../../../../etc", 1, 3), ("./usr/lib/up/passwd", 0o100644, b"x", 1, 4)])
+        root = f"{self.t}/a/b/root"; os.makedirs(f"{self.t}/a/b")
+        M["unpack_package"](evil, root)
+        self.assertFalse(os.path.exists(f"{self.t}/a/escaped.txt") or os.path.exists(f"{self.t}/escaped.txt"))
+        self.assertFalse(os.path.islink(f"{root}/usr/lib/up")); self.assertTrue(os.path.isfile(f"{root}/usr/bin/ok"))
+        put(f"{self.t}/no.rpm", "not an rpm")
+        with self.assertRaisesRegex(BuildError, "not an .rpm"): M["unpack_package"](f"{self.t}/no.rpm", f"{self.t}/r2")
+        whole = get(self.sample_rpm("none"), "rb")
+        put(f"{self.t}/cut.rpm", whole[:len(whole) - 200], "wb")
+        with self.assertRaisesRegex(BuildError, "cut short"): M["unpack_package"](f"{self.t}/cut.rpm", f"{self.t}/r3")
+        with self.assertRaisesRegex(BuildError, "Only .deb and .rpm"): M["unpack_package"](f"{self.t}/x.7z", f"{self.t}/r4")
 
     def test_cli_takes_a_deb_and_fills_in_what_the_package_says(self):
         out, err = io.StringIO(), io.StringIO()

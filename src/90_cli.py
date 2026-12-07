@@ -2,7 +2,7 @@ def cli(argv):
     """Build from the command line, no window. Prints the path of the AppImage; returns the exit code."""
     import argparse
     p = argparse.ArgumentParser(prog="satchel", description="Build an AppImage from a program file or folder (no window).")
-    p.add_argument("source", nargs="?", help="the program file, the folder that holds the program, or a .deb package, .tar.* archive or .zip file")
+    p.add_argument("source", nargs="?", help="the program file, the folder that holds the program, or a .deb or .rpm package, .tar.* archive or .zip file")
     p.add_argument("--name", help="app name (default: the file or folder name)")
     p.add_argument("--exe", default="", help="for a folder: the program to start, relative to the folder")
     p.add_argument("--icon", help="a .png or .svg file (default: the best one found inside the folder)")

@@ -1,8 +1,8 @@
-# ---- packages (.deb): unpacked into a folder, then handled like any program folder ----
+# ---- packages (.deb, .rpm): unpacked into a folder, then handled like any program folder ----
 ARCHIVE_EXT = (".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.bz2", ".tbz2", ".tar.zst", ".tzst", ".zip")
 
 
-PKG_EXT = (".deb",) + ARCHIVE_EXT                  # a .pkg.tar.zst (Arch) is an archive that also holds a usr/ tree
+PKG_EXT = (".deb", ".rpm") + ARCHIVE_EXT                  # a .pkg.tar.zst (Arch) is an archive that also holds a usr/ tree
 
 
 MAX_UNPACKED = 8 << 30
@@ -18,7 +18,7 @@ CATEGORY_MAP = {"Utility": "Utility", "TextEditor": "Utility", "Development": "D
 
 
 def is_package(path):
-    """A .deb, an Arch package, a .tar.* archive or a .zip: something Satchel unpacks to find the program inside."""
+    """A .deb, an .rpm, an Arch package, a .tar.* archive or a .zip: something Satchel unpacks to find the program inside."""
     return os.path.isfile(path) and path.lower().endswith(PKG_EXT)
 
 
@@ -150,6 +150,101 @@ def unpack_deb(path, dest):
     except OSError as e: raise BuildError(f"Could not read the package: {e}")
 
 
+RPM_LEAD = 96
+
+
+def rpm_payload_offset(f):
+    """Where the compressed payload starts in an .rpm: after the 96-byte lead, the signature header and the main header."""
+    if f.read(4) != b"\xed\xab\xee\xdb": raise BuildError("That file is not an .rpm package.")
+    f.seek(RPM_LEAD)
+    for align in (8, 1):                            # the signature header is padded to 8 bytes, the main header is not
+        head = f.read(16)
+        if head[:4] != b"\x8e\xad\xe8\x01": raise BuildError("The .rpm package is damaged (bad header).")
+        count, size = struct.unpack(">II", head[8:16])
+        if count > 65535 or size > 256 << 20: raise BuildError("The .rpm package is damaged (bad header).")
+        f.seek(count * 16 + size, 1)
+        f.seek(-f.tell() % align, 1)
+    return f.tell()
+
+
+def rpm_payload(f, work):
+    """The decompressed cpio payload of an .rpm, open for reading (f is at the start of the payload)."""
+    import bz2, gzip, lzma
+    head = f.read(6); f.seek(-len(head), 1)
+    if head[:4] == b"\x28\xb5\x2f\xfd":
+        raw = f"{work}/payload.zst"
+        with open(raw, "wb") as o: shutil.copyfileobj(f, o)
+        return open(zstd_unpack(raw, f"{work}/payload.cpio"), "rb")
+    if head[:2] == b"\x1f\x8b": return gzip.GzipFile(fileobj=f)
+    if head[:3] == b"BZh": return bz2.BZ2File(f)
+    if head[:6] == b"\xfd7zXZ\x00" or head[:3] == b"\x5d\x00\x00": return lzma.LZMAFile(f)
+    if head[:5] == b"07070": return f
+    raise BuildError("This .rpm uses a payload compression Satchel does not know.")
+
+
+def cpio_to_tar(src, tar_path):
+    """Rewrite a cpio (newc) payload as an uncompressed tar, so that extract_tar's safety rules cover .rpm files too."""
+    def take(n):
+        data = src.read(n)
+        while len(data) < n:
+            more = src.read(n - len(data))
+            if not more: raise BuildError("The .rpm package is cut short (damaged download?).")
+            data += more
+        return data
+
+    def skip(n):
+        while n > 0: n -= len(take(min(n, 1 << 20)))
+
+    def head(name, size, mode, kind, link=""):
+        ti = tarfile.TarInfo(name)
+        ti.size, ti.mode, ti.type, ti.linkname = size, mode & 0o7777, kind, link
+        return ti.tobuf(tarfile.PAX_FORMAT, "utf-8", "surrogateescape")
+    pending, count, total = {}, 0, 0
+    with open(tar_path, "wb") as out:
+        while True:
+            h = take(110)
+            if h[:6] not in (b"070701", b"070702"):
+                raise BuildError("This .rpm uses a payload format Satchel does not support (a file over 4 GB, perhaps)." if h[:6] == b"07070X"
+                                 else "The .rpm package is damaged (its payload is not a cpio archive).")
+            ino, mode, nlink, size, dev, namesize = (lambda f: (f[0], f[1], f[4], f[6], (f[7], f[8]), f[11]))(
+                [int(h[i:i + 8], 16) for i in range(6, 110, 8)])
+            name = take(namesize)[:-1].decode("utf-8", "surrogateescape")
+            skip(-(110 + namesize) % 4)
+            if name == "TRAILER!!!": break
+            count, total = count + 1, total + size
+            if count > MAX_ENTRIES: raise BuildError(f"The package holds more than {MAX_ENTRIES:,} entries, so it was not unpacked.")
+            if total > MAX_UNPACKED: raise BuildError("The package is unpacked larger than 8 GB, so it was not unpacked.")
+            kind = stat.S_IFMT(mode)
+            if kind == stat.S_IFREG and nlink > 1 and size == 0:
+                pending.setdefault((dev, ino), []).append((name, mode))        # cpio stores the data with the last of the hard links
+            elif kind == stat.S_IFREG:
+                out.write(head(name, size, mode, tarfile.REGTYPE))
+                left = size
+                while left:
+                    chunk = take(min(left, 1 << 20)); out.write(chunk); left -= len(chunk)
+                out.write(b"\0" * (-size % 512))
+                for other, m in pending.pop((dev, ino), []): out.write(head(other, 0, m, tarfile.LNKTYPE, name))
+            elif kind == stat.S_IFDIR: out.write(head(name, 0, mode, tarfile.DIRTYPE)); skip(size)
+            elif kind == stat.S_IFLNK and size <= MAX_LINK: out.write(head(name, 0, mode, tarfile.SYMTYPE, take(size).decode("utf-8", "surrogateescape")))
+            else: skip(size)
+            skip(-size % 4)
+        for names in pending.values():
+            for name, mode in names: out.write(head(name, 0, mode, tarfile.REGTYPE))
+        out.write(b"\0" * 1024)
+
+
+def unpack_rpm(path, dest):
+    """Unpack an .rpm (its compressed cpio payload) into dest, with Python's own tools (a zstd payload also needs zstd)."""
+    parent = os.path.dirname(os.path.abspath(dest))
+    try:
+        with open(path, "rb") as f, tempfile.TemporaryDirectory(prefix="satchel-rpm-", dir=parent) as work:
+            f.seek(rpm_payload_offset(f))
+            with rpm_payload(f, work) as payload: cpio_to_tar(payload, f"{work}/payload.tar")
+            extract_tar(f"{work}/payload.tar", dest)
+    except BuildError: raise
+    except Exception as e: raise BuildError(f"Could not unpack the package: {e}")
+
+
 def extract_zip(zip_path, dest):
     """Unpack a .zip into dest with the same safety rules as extract_tar (nothing outside dest, links kept only when
     they stay inside and are checked again after unpacking, size and number of entries limited). The program's
@@ -213,12 +308,14 @@ def unpack_archive(path, dest):
 
 
 def unpack_package(path, dest):
-    """Unpack a .deb, an Arch package, a .tar.* archive or a .zip into dest. Returns the folder to use as the program
+    """Unpack a .deb, an .rpm, an Arch package, a .tar.* archive or a .zip into dest. Returns the folder to use as the program
     folder: dest itself, except that an ordinary archive holding a single folder gives that folder."""
     low = path.lower()
     if low.endswith(".deb"):
         unpack_deb(path, dest); return dest
-    if not low.endswith(ARCHIVE_EXT): raise BuildError("Only .deb packages, .tar.* archives and .zip files can be opened.")
+    if low.endswith(".rpm"):
+        unpack_rpm(path, dest); return dest
+    if not low.endswith(ARCHIVE_EXT): raise BuildError("Only .deb and .rpm packages, .tar.* archives and .zip files can be opened.")
     try: unpack_archive(path, dest)
     except OSError as e: raise BuildError(f"Could not read the archive: {e}")
     return dest if ".pkg." in os.path.basename(low) else single_folder(dest)

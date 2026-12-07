@@ -1,6 +1,6 @@
 # satchel
 
-A small GTK4 + libadwaita front end for `appimagetool`: pick a program (a file, a folder, a `.deb` package, or an archive), name it, pick an icon,
+A small GTK4 + libadwaita front end for `appimagetool`: pick a program (a file, a folder, a `.deb` or `.rpm` package, or an archive), name it, pick an icon,
 build an `.AppImage`. It packs exactly what you give it. It does **not** copy in shared libraries unless you switch on **Bundle libraries**, so the result
 runs only where those libraries exist (the program warns you about libraries it can see are missing).
 
@@ -37,10 +37,11 @@ entry works either way.
 
 ## Packages and archives
 
-Drop a `.deb`, an Arch package (`.pkg.tar.zst`), a `.tar.gz` / `.tar.xz` / `.tar.bz2` / `.tar.zst` archive or a `.zip` on the window
+Drop a `.deb`, an `.rpm`, an Arch package (`.pkg.tar.zst`), a `.tar.gz` / `.tar.xz` / `.tar.bz2` / `.tar.zst` archive or a `.zip` on the window
 (or pass it on the command line). It is unpacked to a temporary folder. For a package, the program, name, description,
 category and icon are read from its own `.desktop` file, and `AppRun` points `PATH`, `XDG_DATA_DIRS` and `LD_LIBRARY_PATH`
-into the package. For a plain archive the program and icon are found inside it like in any folder. `.rpm` is not supported yet.
+into the package. For a plain archive the program and icon are found inside it like in any folder. Most recent `.rpm` files are
+compressed with zstd, so they need `zstd` like a `.zst` archive does (unless Python is 3.14 or newer).
 
 ## Command line
 
