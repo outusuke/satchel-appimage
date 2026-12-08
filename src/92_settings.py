@@ -11,8 +11,7 @@ def load_settings(path=None):
     if isinstance(raw.get("out_dir"), str) and os.path.isdir(raw["out_dir"]): out["out_dir"] = raw["out_dir"]
     if isinstance(raw.get("last_dir"), str) and os.path.isdir(raw["last_dir"]): out["last_dir"] = raw["last_dir"]
     if raw.get("category") in CATEGORIES: out["category"] = raw["category"]
-    for k in ("terminal", "sandbox"):
-        if isinstance(raw.get(k), bool): out[k] = raw[k]
+    if isinstance(raw.get("terminal"), bool): out["terminal"] = raw["terminal"]
     return out
 
 

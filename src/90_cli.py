@@ -24,7 +24,9 @@ def cli(argv):
                    help="options the program is always started with, as one string (write --run-args=--no-sandbox); "
                         "default: --no-sandbox for an Electron or Chromium app, nothing for others; --run-args= turns that off")
     p.add_argument("--out", default=".", help="folder for the result (default: here)")
-    p.add_argument("--sandbox", action="store_true", help="run appimagetool (or the test run) inside bubblewrap")
+    box = p.add_mutually_exclusive_group()
+    box.add_argument("--sandbox", action="store_true", default=None, help="require bubblewrap for appimagetool and the test run (the default whenever it is installed)")
+    box.add_argument("--no-sandbox", dest="sandbox", action="store_false", help="do not use bubblewrap even when it is installed")
     p.add_argument("--try", dest="try_first", action="store_true",
                    help="only start the program for a few seconds to see that it works; builds nothing")
     p.add_argument("--seconds", type=float, default=5, help="with --try: how long to watch the program (default 5)")
@@ -34,6 +36,7 @@ def cli(argv):
     p.add_argument("-v", "--verbose", action="store_true", help="show the output while it runs")
     a = p.parse_args(argv)
     a.meta, a.metainfo = {}, ""
+    if a.sandbox is None: a.sandbox = sandbox_default()
     if a.install or a.uninstall:
         try:
             if a.install:
@@ -74,7 +77,7 @@ def cli(argv):
               file=sys.stderr)
         if (a.try_first or a.bundle_libs) and not a.dry_run and not a.sandbox:
             print("Heads up: --try and --bundle-libs run programs from this package on your computer without the sandbox. "
-                  "Add --sandbox unless you trust it.", file=sys.stderr)
+                  "Install bubblewrap (or drop --no-sandbox) unless you trust it.", file=sys.stderr)
         a.source = root
         return cli_run(a)
 

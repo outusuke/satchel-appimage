@@ -5,6 +5,11 @@ def need_bwrap():
     return bwrap
 
 
+def sandbox_default():
+    """True when bubblewrap is installed, which is when builds and test runs are sandboxed unless switched off."""
+    return bool(shutil.which("bwrap"))
+
+
 def display_args(env):
     """(bubblewrap arguments, environment pairs) that let a program in the sandbox use your screen: the Wayland socket
     and/or the X11 socket with its login file, plus /dev/dri for graphics. Nothing else of your session is shown, and

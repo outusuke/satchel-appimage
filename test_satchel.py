@@ -435,10 +435,10 @@ class Logic(unittest.TestCase):
     def test_settings_roundtrip_and_bad_values_are_dropped(self):
         M["SETTINGS"] = f"{self.t}/cfg/settings.json"; out = f"{self.t}/o"; os.makedirs(out)
         self.assertEqual(M["load_settings"](), {})
-        want = {"out_dir": out, "category": "Game", "terminal": True, "sandbox": False}
+        want = {"out_dir": out, "category": "Game", "terminal": True}
         M["save_settings"](want)
         self.assertEqual(M["load_settings"](), want)
-        put(M["SETTINGS"], '{"out_dir": "/nonexistent/x", "category": "Nope", "terminal": "yes", "sandbox": 1}')
+        put(M["SETTINGS"], '{"out_dir": "/nonexistent/x", "category": "Nope", "terminal": "yes"}')
         self.assertEqual(M["load_settings"](), {})
         put(M["SETTINGS"], "not json"); self.assertEqual(M["load_settings"](), {})
         put(M["SETTINGS"], "[1]"); self.assertEqual(M["load_settings"](), {})
@@ -872,13 +872,24 @@ class Logic(unittest.TestCase):
         M["extract_zip"](zp, f"{self.t}/m3")
         self.assertFalse(os.path.lexists(f"{self.t}/m3/big")); self.assertTrue(os.path.islink(f"{self.t}/m3/ok"))
 
+    def test_cli_sandbox_is_on_when_bwrap_is_found_unless_switched_off(self):
+        d = self.prog_folder(); seen = []
+        old = (M["build"], M["sandbox_default"])
+        M["build"] = lambda *a, **k: seen.append(a[8]) or "out"
+        try:
+            for found, flags, want in ((True, [], True), (False, [], False), (True, ["--no-sandbox"], False), (False, ["--sandbox"], True)):
+                M["sandbox_default"] = lambda found=found: found
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()): M["cli"]([d, "--exe", "run", *flags])
+                self.assertEqual(seen[-1], want)
+        finally: M["build"], M["sandbox_default"] = old
+
     def test_cli_warns_when_it_would_run_a_package_without_the_sandbox(self):
         deb = self.sample_deb()
         def run(*extra):
             err = io.StringIO()
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err): M["cli"]([deb, *extra])
             return err.getvalue()
-        self.assertIn("without the sandbox", run("--try", "--seconds", "2"))
+        self.assertIn("without the sandbox", run("--try", "--seconds", "2", "--no-sandbox"))
         self.assertNotIn("without the sandbox", run("--bundle-libs", "--dry-run"))
         self.assertNotIn("without the sandbox", run("--dry-run"))
 
@@ -1236,7 +1247,7 @@ class Window(unittest.TestCase):
         gi = types.ModuleType("gi"); gi.require_version = lambda *a: None; gi.repository = repo
         self._old = {k: sys.modules.get(k) for k in ("gi", "gi.repository")}; sys.modules["gi"], sys.modules["gi.repository"] = gi, repo
         self._set = M["SETTINGS"]; M["SETTINGS"] = f"{self.t}/settings.json"
-        put(M["SETTINGS"], '{"sandbox": false}')
+        self._box = M["sandbox_default"]; M["sandbox_default"] = lambda: False
         tool = script(f"{self.t}/tool", 'for a; do :; done; cp "%s" "$a"\n' % self.fake())
         os.environ["APPIMAGETOOL"] = tool
         M["run_gui"](); self.w = wins[0]
@@ -1246,7 +1257,7 @@ class Window(unittest.TestCase):
         for k, v in self._old.items():
             if v is None: sys.modules.pop(k, None)
             else: sys.modules[k] = v
-        M["SETTINGS"] = self._set; os.environ.pop("APPIMAGETOOL", None); self._t.cleanup()
+        M["SETTINGS"] = self._set; M["sandbox_default"] = self._box; os.environ.pop("APPIMAGETOOL", None); self._t.cleanup()
 
     def fake(self):
         path = f"{self.t}/fake.AppImage"

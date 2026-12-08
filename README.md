@@ -12,7 +12,7 @@ runs only where those libraries exist (the program warns you about libraries it 
 - `appimagetool` (the window can download it, or use a file you downloaded)
 - optional: `linuxdeploy` (the **Bundle libraries** switch / `--bundle-libs`)
 - optional: `zstd` (only for `.zst` packages and archives, unless Python is 3.14 or newer)
-- optional: `bubblewrap` (sandboxed builds and test runs), `unsquashfs` from squashfs-tools (to unpack an AppImage-form appimagetool)
+- optional: `bubblewrap` (used automatically for builds and test runs when found), `unsquashfs` from squashfs-tools (to unpack an AppImage-form appimagetool)
 
 ## Download
 
@@ -47,7 +47,7 @@ compressed with zstd, so they need `zstd` like a `.zst` archive does (unless Pyt
 
     satchel PROGRAM [--name N] [--exe E] [--icon I] [--category C] [--version V] [--comment T]
                          [--terminal] [--bundle-libs]
-                         [--writable-data [--writable NAME]...] [--mime TYPE]... [--run-args=OPTIONS] [--out DIR] [--sandbox] [--try [--seconds S]] [--dry-run] [-v]
+                         [--writable-data [--writable NAME]...] [--mime TYPE]... [--run-args=OPTIONS] [--out DIR] [--no-sandbox] [--try [--seconds S]] [--dry-run] [-v]
 
 If you give a folder and no icon, the most likely one inside it is used (it follows the `Icon=` line of a `.desktop` file there, then the file and folder names, then the size). In the window, when a folder holds several programs, the one named like the folder is chosen to start first.
 
@@ -79,7 +79,9 @@ A program that changes a big existing file in place cannot do it through a link.
 
 ## The sandbox
 
-`--sandbox` (the switch in the window) hides your home folder and, once a runtime file is set, the network. It is a convenience, not a security
+When `bwrap` is installed, builds, **Bundle libraries** and test runs go through bubblewrap on their own; there is no switch in the window.
+On the command line `--no-sandbox` turns it off, and `--sandbox` makes a missing `bwrap` an error instead of a silent skip.
+It hides your home folder and, once a runtime file is set, the network. It is a convenience, not a security
 boundary: the rest of the system stays readable, there is no system-call filter, and a test run shares your screen (on X11 a program can see
 your keystrokes). Do not run programs you do not trust. Unpacking limits: an archive with more than 500,000 entries is refused, and symbolic
 links that lead out of the unpacked folder are removed.

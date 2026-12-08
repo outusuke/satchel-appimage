@@ -882,6 +882,11 @@ def need_bwrap():
     return bwrap
 
 
+def sandbox_default():
+    """True when bubblewrap is installed, which is when builds and test runs are sandboxed unless switched off."""
+    return bool(shutil.which("bwrap"))
+
+
 def display_args(env):
     """(bubblewrap arguments, environment pairs) that let a program in the sandbox use your screen: the Wayland socket
     and/or the X11 socket with its login file, plus /dev/dri for graphics. Nothing else of your session is shown, and
@@ -1534,7 +1539,9 @@ def cli(argv):
                    help="options the program is always started with, as one string (write --run-args=--no-sandbox); "
                         "default: --no-sandbox for an Electron or Chromium app, nothing for others; --run-args= turns that off")
     p.add_argument("--out", default=".", help="folder for the result (default: here)")
-    p.add_argument("--sandbox", action="store_true", help="run appimagetool (or the test run) inside bubblewrap")
+    box = p.add_mutually_exclusive_group()
+    box.add_argument("--sandbox", action="store_true", default=None, help="require bubblewrap for appimagetool and the test run (the default whenever it is installed)")
+    box.add_argument("--no-sandbox", dest="sandbox", action="store_false", help="do not use bubblewrap even when it is installed")
     p.add_argument("--try", dest="try_first", action="store_true",
                    help="only start the program for a few seconds to see that it works; builds nothing")
     p.add_argument("--seconds", type=float, default=5, help="with --try: how long to watch the program (default 5)")
@@ -1544,6 +1551,7 @@ def cli(argv):
     p.add_argument("-v", "--verbose", action="store_true", help="show the output while it runs")
     a = p.parse_args(argv)
     a.meta, a.metainfo = {}, ""
+    if a.sandbox is None: a.sandbox = sandbox_default()
     if a.install or a.uninstall:
         try:
             if a.install:
@@ -1584,7 +1592,7 @@ def cli(argv):
               file=sys.stderr)
         if (a.try_first or a.bundle_libs) and not a.dry_run and not a.sandbox:
             print("Heads up: --try and --bundle-libs run programs from this package on your computer without the sandbox. "
-                  "Add --sandbox unless you trust it.", file=sys.stderr)
+                  "Install bubblewrap (or drop --no-sandbox) unless you trust it.", file=sys.stderr)
         a.source = root
         return cli_run(a)
 
@@ -1635,8 +1643,7 @@ def load_settings(path=None):
     if isinstance(raw.get("out_dir"), str) and os.path.isdir(raw["out_dir"]): out["out_dir"] = raw["out_dir"]
     if isinstance(raw.get("last_dir"), str) and os.path.isdir(raw["last_dir"]): out["last_dir"] = raw["last_dir"]
     if raw.get("category") in CATEGORIES: out["category"] = raw["category"]
-    for k in ("terminal", "sandbox"):
-        if isinstance(raw.get(k), bool): out[k] = raw[k]
+    if isinstance(raw.get("terminal"), bool): out["terminal"] = raw["terminal"]
     return out
 
 
@@ -1718,9 +1725,7 @@ def run_gui(path=None):
             for b in (self.ld_use, self.ld_get, self.ld_have): self.ld_row.add_suffix(b)
             g.add(self.ld_row)
             self.tool_group = g
-            self.box_row = Adw.SwitchRow(title="Run it in a bubblewrap sandbox", active=self.saved.get("sandbox", True), visible=bool(shutil.which("bwrap")),
-                                         subtitle="Hides your home folder. No network once a runtime file is set. Your screen is still shared")
-            g.add(self.box_row); page.add(g)
+            page.add(g)
 
             g = Adw.PreferencesGroup(title="Program", description="What goes inside the AppImage.")
             self.prog_row = Adw.ActionRow(title="Program", subtitle="Nothing chosen yet", use_markup=False)
@@ -1837,7 +1842,7 @@ def run_gui(path=None):
 
         def save(self):
             save_settings({"out_dir": self.out_dir, "category": CATEGORIES[self.cat_row.get_selected()],
-                           "terminal": self.term_row.get_active(), "sandbox": self.box_row.get_active(),
+                           "terminal": self.term_row.get_active(),
                            **({"last_dir": self.last_dir} if self.last_dir else {})})
 
         def dropped(self, _target, value, _x, _y):
@@ -2087,7 +2092,7 @@ def run_gui(path=None):
                 return
             if not self.src: return self.alert("Nothing to pack", "Choose a program file or folder first.")
             exe = self.exes[self.exe_row.get_selected()] if self.exes else ""
-            sandbox = self.box_row.get_active() and self.box_row.get_visible()
+            sandbox = sandbox_default()
             self.cancel_ev = cancel = threading.Event()
             args = (self.src, self.name_row.get_text(), exe, self.icon, CATEGORIES[self.cat_row.get_selected()],
                     self.term_row.get_active(), self.out_dir, None, sandbox, self.ver_row.get_text(), self.log_line, cancel,
@@ -2114,7 +2119,7 @@ def run_gui(path=None):
         def try_it(self, *_):
             if not self.src: return self.alert("Nothing to try", "Choose a program file or folder first.")
             exe = self.exes[self.exe_row.get_selected()] if self.exes else ""
-            sandbox = self.box_row.get_active() and self.box_row.get_visible()
+            sandbox = sandbox_default()
             args = (self.src, self.name_row.get_text(), exe, self.icon, CATEGORIES[self.cat_row.get_selected()],
                     self.term_row.get_active(), sandbox, 5, self.log_line, None, self.bundling(), self.data_arg(), self.args_row.get_text())
             self.save()

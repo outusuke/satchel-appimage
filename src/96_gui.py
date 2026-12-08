@@ -66,9 +66,7 @@ def run_gui(path=None):
             for b in (self.ld_use, self.ld_get, self.ld_have): self.ld_row.add_suffix(b)
             g.add(self.ld_row)
             self.tool_group = g
-            self.box_row = Adw.SwitchRow(title="Run it in a bubblewrap sandbox", active=self.saved.get("sandbox", True), visible=bool(shutil.which("bwrap")),
-                                         subtitle="Hides your home folder. No network once a runtime file is set. Your screen is still shared")
-            g.add(self.box_row); page.add(g)
+            page.add(g)
 
             g = Adw.PreferencesGroup(title="Program", description="What goes inside the AppImage.")
             self.prog_row = Adw.ActionRow(title="Program", subtitle="Nothing chosen yet", use_markup=False)
@@ -185,7 +183,7 @@ def run_gui(path=None):
 
         def save(self):
             save_settings({"out_dir": self.out_dir, "category": CATEGORIES[self.cat_row.get_selected()],
-                           "terminal": self.term_row.get_active(), "sandbox": self.box_row.get_active(),
+                           "terminal": self.term_row.get_active(),
                            **({"last_dir": self.last_dir} if self.last_dir else {})})
 
         def dropped(self, _target, value, _x, _y):
@@ -435,7 +433,7 @@ def run_gui(path=None):
                 return
             if not self.src: return self.alert("Nothing to pack", "Choose a program file or folder first.")
             exe = self.exes[self.exe_row.get_selected()] if self.exes else ""
-            sandbox = self.box_row.get_active() and self.box_row.get_visible()
+            sandbox = sandbox_default()
             self.cancel_ev = cancel = threading.Event()
             args = (self.src, self.name_row.get_text(), exe, self.icon, CATEGORIES[self.cat_row.get_selected()],
                     self.term_row.get_active(), self.out_dir, None, sandbox, self.ver_row.get_text(), self.log_line, cancel,
@@ -462,7 +460,7 @@ def run_gui(path=None):
         def try_it(self, *_):
             if not self.src: return self.alert("Nothing to try", "Choose a program file or folder first.")
             exe = self.exes[self.exe_row.get_selected()] if self.exes else ""
-            sandbox = self.box_row.get_active() and self.box_row.get_visible()
+            sandbox = sandbox_default()
             args = (self.src, self.name_row.get_text(), exe, self.icon, CATEGORIES[self.cat_row.get_selected()],
                     self.term_row.get_active(), sandbox, 5, self.log_line, None, self.bundling(), self.data_arg(), self.args_row.get_text())
             self.save()
