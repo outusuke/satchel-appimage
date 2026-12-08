@@ -11,6 +11,7 @@ def run_gui(path=None):
             self.src, self.icon, self.exes, self.icon_auto = None, None, [], False
             self.pkg_tmp, self.pkg_busy = None, False    # the folder an opened package is unpacked into
             self.auto_name = ""                         # the name last suggested from the program (see auto_name)
+            self.meta = {}                              # window class and keywords from the program's .desktop file
             self.auto_mime = ""                         # the file types last suggested from the program's .desktop file
             self.last_dir = self.saved.get("last_dir")  # where the file dialogs open next
             self.out_dir = self.saved.get("out_dir", os.path.expanduser("~"))
@@ -365,7 +366,7 @@ def run_gui(path=None):
             new = info["name"] or package_hint(path)
             self.name_row.set_text(auto_name(self.name_row.get_text(), self.auto_name, new)); self.auto_name = new
             if info["comment"] and not self.comment_row.get_text(): self.comment_row.set_text(info["comment"])
-            self.fill_mime(info["mime"])
+            self.fill_mime(info["mime"]); self.meta = info["meta"]
             if info["category"]: self.cat_row.set_selected(CATEGORIES.index(info["category"]))
             if info["terminal"]: self.term_row.set_active(True)
             if info["icon"] and (self.icon is None or self.icon_auto):
@@ -389,7 +390,8 @@ def run_gui(path=None):
             if is_dir and (self.icon is None or self.icon_auto):                # never replaces an icon you chose
                 found = find_icon(path, [os.path.basename(os.path.realpath(path)), *(os.path.basename(e) for e in self.exes[:3])])
                 if found: self.icon, self.icon_auto = found, True; self.icon_row.set_subtitle(found + "  (found in the folder)")
-            self.fill_mime(folder_mime(path) if is_dir else [])
+            entry = folder_desktop(path) if is_dir else {}
+            self.fill_mime(mime_list(entry.get("MimeType", ""))); self.meta = desktop_meta(entry)
             self.remember(path)
 
         def choose_icon(self):
@@ -428,7 +430,7 @@ def run_gui(path=None):
             self.cancel_ev = cancel = threading.Event()
             args = (self.src, self.name_row.get_text(), exe, self.icon, CATEGORIES[self.cat_row.get_selected()],
                     self.term_row.get_active(), self.out_dir, None, sandbox, self.ver_row.get_text(), self.log_line, cancel,
-                    self.comment_row.get_text(), self.bundling(), self.data_arg(), self.mime_arg())
+                    self.comment_row.get_text(), self.bundling(), self.data_arg(), self.mime_arg(), self.meta)
             self.save()
             self.show_log(); self.try_btn.set_sensitive(False); self.prev_btn.set_sensitive(False); self.tool_group.set_sensitive(False)
             self.go.set_label("Cancel"); self.go.remove_css_class("suggested-action"); self.go.add_css_class("destructive-action")
@@ -467,7 +469,7 @@ def run_gui(path=None):
             if not self.src: return self.alert("Nothing to preview", "Choose a program file or folder first.")
             exe = self.exes[self.exe_row.get_selected()] if self.exes else ""
             try: ident, desktop, apprun = preview(self.src, self.name_row.get_text(), exe, self.icon, CATEGORIES[self.cat_row.get_selected()],
-                                                  self.term_row.get_active(), self.ver_row.get_text(), self.comment_row.get_text(), self.bundling(), self.data_arg(), self.mime_arg())
+                                                  self.term_row.get_active(), self.ver_row.get_text(), self.comment_row.get_text(), self.bundling(), self.data_arg(), self.mime_arg(), self.meta)
             except BuildError as e: return self.alert("Can't preview it", str(e))
             self.alert("Files that will be made", f"{ident}.desktop\n{desktop}\nAppRun\n{apprun}")
 

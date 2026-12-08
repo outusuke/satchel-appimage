@@ -589,18 +589,22 @@ class Logic(unittest.TestCase):
     def test_file_types_are_read_from_the_programs_desktop_file(self):
         self.assertEqual(M["mime_list"]("application/pdf;x-scheme-handler/http;text/plain;"), ["application/pdf", "text/plain"])
         d = self.prog_folder(); os.makedirs(f"{d}/share")
-        put(f"{d}/share/app.desktop", "[Desktop Entry]\nName=App\nMimeType=image/png;x-scheme-handler/web;\n")
-        self.assertEqual(M["folder_mime"](d), ["image/png"])
+        put(f"{d}/share/app.desktop", "[Desktop Entry]\nName=App\nMimeType=image/png;x-scheme-handler/web;\nStartupWMClass=AppWin\nKeywords=paint;draw;\nKeywords[de]=malen;\n")
+        self.assertEqual(M["folder_desktop"](d)["MimeType"], "image/png;x-scheme-handler/web;")
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err): code = M["cli"]([d, "--exe", "bin/run", "--dry-run"])
         self.assertEqual(code, 0); self.assertIn("MimeType=image/png;", out.getvalue()); self.assertIn("found in the folder", err.getvalue())
-        self.assertEqual(M["folder_mime"](self.t + "/nothing-here"), [])
+        for want in ("StartupWMClass=AppWin\n", "Keywords=paint;draw;\n"): self.assertIn(want, out.getvalue())
+        self.assertNotIn("malen", out.getvalue())
+        self.assertEqual(M["folder_desktop"](self.t + "/nothing-here"), {})
+        plain = M["desktop_file"]("a", "A", "Utility", False)
+        self.assertNotIn("StartupWMClass", plain); self.assertNotIn("Keywords", plain)
 
     def test_a_package_gives_its_file_types(self):
         root = f"{self.t}/root"; os.makedirs(f"{root}/usr/bin"); os.makedirs(f"{root}/usr/share/applications")
         script(f"{root}/usr/bin/fox", "exit 0\n")
-        put(f"{root}/usr/share/applications/fox.desktop", DESKTOP.decode() + "MimeType=text/html;x-scheme-handler/https;\n")
-        self.assertEqual(M["package_info"](root, "fox")["mime"], ["text/html"])
+        put(f"{root}/usr/share/applications/fox.desktop", DESKTOP.decode() + "MimeType=text/html;x-scheme-handler/https;\nStartupWMClass=firefox\n")
+        info = M["package_info"](root, "fox"); self.assertEqual(info["mime"], ["text/html"]); self.assertEqual(info["meta"], {"StartupWMClass": "firefox"})
 
     def test_cli_mime_shows_in_the_dry_run(self):
         prog, out, err = self.prog_folder(), io.StringIO(), io.StringIO()
@@ -1266,6 +1270,12 @@ class Window(unittest.TestCase):
         self.w.set_source(a); self.assertEqual(self.w.mime_row.get_text(), "application/pdf")
         self.w.set_source(b); self.assertEqual(self.w.mime_row.get_text(), "")            # not stuck on the first program's types
         self.w.mime_row.set_text("png"); self.w.set_source(a); self.assertEqual(self.w.mime_row.get_text(), "png")
+
+    def test_window_class_and_keywords_reach_the_preview(self):
+        a = self.folder("a"); put(f"{a}/a.desktop", "[Desktop Entry]\nStartupWMClass=Wnd\nKeywords=x;y;\n")
+        self.w.set_source(a); self.w.preview_it()
+        for want in ("StartupWMClass=Wnd\n", "Keywords=x;y;\n"): self.assertIn(want, self.body(self.alerts[-1]))
+        self.w.set_source(self.folder("b")); self.w.preview_it(); self.assertNotIn("StartupWMClass", self.body(self.alerts[-1]))
 
     def test_a_build_ends_with_a_done_message_that_can_show_the_folder(self):
         import time as _t

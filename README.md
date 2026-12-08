@@ -53,7 +53,7 @@ If you give a folder and no icon, the most likely one inside it is used (it foll
 
 A program, or a folder it sits in, that is a symbolic link leading outside the packed folder is refused, since the link would not be packed.
 
-`--mime` (repeatable, for example `--mime pdf` or `--mime application/pdf`; the window has a **Files it can open** box that takes extensions separated by commas) adds a `MimeType=` line and `%F` to the desktop file (by default the types are read from the package's or folder's own `.desktop` file, and the window fills the box in the same way), so the file manager offers the app for those files and hands them to the program.
+`--mime` (repeatable, for example `--mime pdf` or `--mime application/pdf`; the window has a **Files it can open** box that takes extensions separated by commas) adds a `MimeType=` line and `%F` to the desktop file (by default the types are read from the package's or folder's own `.desktop` file, and the window fills the box in the same way; that file's `StartupWMClass` and `Keywords` lines are copied too), so the file manager offers the app for those files and hands them to the program.
 
 `--dry-run` prints the files that would be made and builds nothing. `--try` only starts the program to see that it works.
 

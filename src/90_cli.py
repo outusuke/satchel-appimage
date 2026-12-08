@@ -30,6 +30,7 @@ def cli(argv):
     p.add_argument("--uninstall", action="store_true", help="remove what --install made")
     p.add_argument("-v", "--verbose", action="store_true", help="show the output while it runs")
     a = p.parse_args(argv)
+    a.meta = {}
     if a.install or a.uninstall:
         try:
             if a.install:
@@ -45,8 +46,10 @@ def cli(argv):
     if not a.source: p.error("the following arguments are required: source")
     if not is_package(a.source):
         a.category = a.category or "Utility"
-        if not a.mime and os.path.isdir(a.source):
-            a.mime = folder_mime(a.source)
+        entry = folder_desktop(a.source) if os.path.isdir(a.source) else {}
+        a.meta = desktop_meta(entry)
+        if not a.mime:
+            a.mime = mime_list(entry.get("MimeType", ""))
             if a.mime: print(f"File types found in the folder: {', '.join(a.mime)}", file=sys.stderr)
         return cli_run(a)
     with tempfile.TemporaryDirectory(prefix="satchel-pkg-") as t:
@@ -62,6 +65,7 @@ def cli(argv):
             return 1
         a.name, a.exe = a.name or info["name"] or hint, a.exe or info["exe"]
         a.icon, a.comment, a.mime = a.icon or info["icon"], a.comment or info["comment"], a.mime or info["mime"]
+        a.meta = info["meta"]
         a.category, a.terminal = a.category or info["category"] or "Utility", a.terminal or info["terminal"]
         print(f"From the package or archive: program {a.exe}, name {a.name}" + (f", icon {os.path.relpath(a.icon, root)}" if a.icon else ""),
               file=sys.stderr)
@@ -83,7 +87,7 @@ def cli_run(a):
         if a.icon: print(f"Icon found in the folder: {a.icon}", file=sys.stderr)
     try:
         if a.dry_run:
-            ident, desktop, apprun = preview(a.source, name, a.exe, a.icon, a.category, a.terminal, a.version, a.comment, a.bundle_libs, data, a.mime)
+            ident, desktop, apprun = preview(a.source, name, a.exe, a.icon, a.category, a.terminal, a.version, a.comment, a.bundle_libs, data, a.mime, a.meta)
             print(f"--- {ident}.desktop ---\n{desktop}\n--- AppRun ---\n{apprun}", end="")
             if note: print(note, file=sys.stderr)
             return 0
@@ -92,7 +96,7 @@ def cli_run(a):
             print(text)
             if note: print(note, file=sys.stderr)
             return 0 if ok else 1
-        print(build(a.source, name, a.exe, a.icon, a.category, a.terminal, os.path.abspath(a.out), None, a.sandbox, a.version, log, None, a.comment, a.bundle_libs, data, a.mime))
+        print(build(a.source, name, a.exe, a.icon, a.category, a.terminal, os.path.abspath(a.out), None, a.sandbox, a.version, log, None, a.comment, a.bundle_libs, data, a.mime, a.meta))
     except BuildError as e:
         print(e, file=sys.stderr)
         return 1

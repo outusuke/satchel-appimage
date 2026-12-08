@@ -70,7 +70,7 @@ def mime_for(token):
     return mimetypes.guess_type("x." + token.lstrip(".*").lower())[0] or token
 
 
-def desktop_file(ident, name, category, terminal, version="", comment="", mime=()):
+def desktop_file(ident, name, category, terminal, version="", comment="", mime=(), meta=None):
     """The text of the .desktop file. With mime types the app is offered for those files and gets them as arguments."""
     mime = [mime_for(m.strip()) for m in mime if m.strip()]
     for m in mime:
@@ -79,6 +79,7 @@ def desktop_file(ident, name, category, terminal, version="", comment="", mime=(
             + (f"Comment={desktop_text(comment)}\n" if comment else "")
             + f"Exec={ident}{' %F' if mime else ''}\nIcon={ident}\nCategories={category};\nTerminal={'true' if terminal else 'false'}\n"
             + (f"MimeType={';'.join(mime)};\n" if mime else "")
+            + "".join(f"{k}={desktop_text(meta[k])}\n" for k in META_KEYS if meta and meta.get(k))
             + (f"X-AppImage-Version={desktop_text(version)}\n" if version else ""))
 
 
@@ -147,16 +148,16 @@ def app_libs(src, exe):
     return library_dirs(src, 5 if usr_layout(src, exe) else 3) if os.path.isdir(src) else []
 
 
-def preview(src, name, exe, icon, category, terminal, version="", comment="", bundle=False, data=None, mime=()):
+def preview(src, name, exe, icon, category, terminal, version="", comment="", bundle=False, data=None, mime=(), meta=None):
     """(clean name, .desktop text, AppRun text) exactly as a build would write them, with the same checks and without
     copying anything."""
     name, version, comment, ident, exe, _ext = check_inputs(src, name, exe, icon, category, version, comment)
     real = os.path.realpath(src)
-    return (ident, desktop_file(ident, name, category, terminal, version, comment, mime),
+    return (ident, desktop_file(ident, name, category, terminal, version, comment, mime, meta),
             apprun_script(ident, exe, app_libs(real, exe), usr_layout(real, exe), bundle, None if data is None else data_copies(real, exe, data)))
 
 
-def make_appdir(src, name, exe, icon, category, terminal, appdir, version="", comment="", bundle=False, log=None, cancel=None, bwrap=None, data=None, mime=()):
+def make_appdir(src, name, exe, icon, category, terminal, appdir, version="", comment="", bundle=False, log=None, cancel=None, bwrap=None, data=None, mime=(), meta=None):
     """Lay out an AppDir in appdir (must not exist). src is a file or a folder; exe is the program to start,
     relative to the folder (ignored for a single file). With bundle, linuxdeploy copies the libraries the program needs into
     the AppDir. data (None = off, else a list of extra names to copy) makes AppRun use a writable data folder (see apprun_script). Returns the clean name used for files."""
@@ -180,7 +181,7 @@ def make_appdir(src, name, exe, icon, category, terminal, appdir, version="", co
     theme = f"{appdir}/usr/share/icons/hicolor/{'scalable' if ext == '.svg' else f'{side}x{side}'}/apps"
     os.makedirs(theme, exist_ok=True); shutil.copy2(f"{appdir}/{ident}{ext}", f"{theme}/{ident}{ext}")
     os.makedirs(f"{appdir}/usr/share/applications", exist_ok=True)
-    with open(f"{appdir}/{ident}.desktop", "w") as f: f.write(desktop_file(ident, name, category, terminal, version, comment, mime))
+    with open(f"{appdir}/{ident}.desktop", "w") as f: f.write(desktop_file(ident, name, category, terminal, version, comment, mime, meta))
     shutil.copy2(f"{appdir}/{ident}.desktop", f"{appdir}/usr/share/applications/{ident}.desktop")
     if bundle: bundle_libraries(appdir, ident, exe, log, cancel, bwrap)
     with open(f"{appdir}/AppRun", "w") as f: f.write(apprun_script(ident, exe, app_libs(src, exe), usr_layout(src, exe), bundle, None if data is None else data_copies(src, exe, data)))

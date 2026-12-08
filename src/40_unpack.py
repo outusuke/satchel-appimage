@@ -341,21 +341,29 @@ def mime_list(value):
     return [m for m in value.split(";") if "/" in m and not m.startswith("x-scheme-handler/")]
 
 
-def folder_mime(folder, depth=4):
-    """The file types listed by the first .desktop file inside folder that has a MimeType= line."""
+META_KEYS = ("StartupWMClass", "Keywords")
+
+
+def desktop_meta(entry):
+    """The window class and search keywords of a .desktop entry (as read by parse_desktop), for those it has."""
+    return {k: entry[k] for k in META_KEYS if entry.get(k)}
+
+
+def folder_desktop(folder, depth=4):
+    """The first .desktop entry inside folder that lists file types, a window class or keywords ({} when none does)."""
     base = os.path.realpath(folder)
     for root, dirs, files in os.walk(base):
         if root[len(base):].count(os.sep) >= depth: dirs[:] = []
         for fn in sorted(files):
             if not fn.endswith(".desktop"): continue
-            found = mime_list(parse_desktop(os.path.join(root, fn)).get("MimeType", ""))
-            if found: return found
-    return []
+            entry = parse_desktop(os.path.join(root, fn))
+            if mime_list(entry.get("MimeType", "")) or desktop_meta(entry): return entry
+    return {}
 
 
 def package_info(root, hint=""):
     """What an unpacked package says about itself: its programs (usr/bin, usr/games, opt), the one to start, and the
-    name, description, category, terminal flag, file types and icon from its .desktop file. Missing things are '' or None."""
+    name, description, category, terminal flag, file types, window class, keywords and icon from its .desktop file. Missing things are '' or None."""
     root = os.path.realpath(root)
     every = find_executables(root)
     exes = [e for e in every if e.startswith(("usr/bin/", "usr/games/", "opt/"))] or every
@@ -381,4 +389,4 @@ def package_info(root, hint=""):
     category = next((CATEGORY_MAP[c] for c in entry.get("Categories", "").split(";") if c in CATEGORY_MAP), "")
     return {"exes": exes, "exe": exe, "name": entry.get("Name", ""), "comment": entry.get("Comment", ""),
             "category": category, "terminal": entry.get("Terminal", "").lower() == "true", "icon": icon,
-            "mime": mime_list(entry.get("MimeType", ""))}
+            "mime": mime_list(entry.get("MimeType", "")), "meta": desktop_meta(entry)}
