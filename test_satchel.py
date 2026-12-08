@@ -459,7 +459,7 @@ class Logic(unittest.TestCase):
         os.environ["APPIMAGETOOL"] = tool
         try:
             with contextlib.redirect_stdout(io.StringIO()) as so:
-                code = M["main"]([self.prog_folder(), "--exe", "bin/run", "--name", "My App", "--version", "3", "--out", f"{self.t}/out"])
+                code = M["main"]([self.prog_folder(), "--exe", "bin/run", "--name", "My App", "--version", "3", "--no-sandbox", "--out", f"{self.t}/out"])
             res = so.getvalue().strip()
             self.assertEqual(code, 0)
             self.assertTrue(os.path.isfile(res) and res.endswith(f"My_App-3-{M['platform'].machine()}.AppImage"), res)
