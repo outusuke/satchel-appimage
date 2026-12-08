@@ -363,7 +363,7 @@ def folder_desktop(folder, depth=4):
 
 def package_info(root, hint=""):
     """What an unpacked package says about itself: its programs (usr/bin, usr/games, opt), the one to start, and the
-    name, description, category, terminal flag, file types, window class, keywords and icon from its .desktop file. Missing things are '' or None."""
+    name, description, category, terminal flag, file types, window class, keywords and icon from its .desktop file, and the start options it needs. Missing things are '' or None."""
     root = os.path.realpath(root)
     every = find_executables(root)
     exes = [e for e in every if e.startswith(("usr/bin/", "usr/games/", "opt/"))] or every
@@ -389,4 +389,5 @@ def package_info(root, hint=""):
     category = next((CATEGORY_MAP[c] for c in entry.get("Categories", "").split(";") if c in CATEGORY_MAP), "")
     return {"exes": exes, "exe": exe, "name": entry.get("Name", ""), "comment": entry.get("Comment", ""),
             "category": category, "terminal": entry.get("Terminal", "").lower() == "true", "icon": icon,
-            "mime": mime_list(entry.get("MimeType", "")), "meta": desktop_meta(entry)}
+            "mime": mime_list(entry.get("MimeType", "")), "meta": desktop_meta(entry),
+            "args": electron_args(root)}

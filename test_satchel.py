@@ -606,6 +606,33 @@ class Logic(unittest.TestCase):
         put(f"{root}/usr/share/applications/fox.desktop", DESKTOP.decode() + "MimeType=text/html;x-scheme-handler/https;\nStartupWMClass=firefox\n")
         info = M["package_info"](root, "fox"); self.assertEqual(info["mime"], ["text/html"]); self.assertEqual(info["meta"], {"StartupWMClass": "firefox"})
 
+    def test_start_options_go_before_the_arguments_in_apprun(self):
+        self.assertIn(' --no-sandbox \'--flag=a b\' "$@"\n', M["apprun_script"]("a", "run", [], False, False, None, ["--no-sandbox", "--flag=a b"]))
+        self.assertTrue(M["apprun_script"]("a", "run", []).endswith('/run "$@"\n'))
+        self.assertEqual(M["split_args"]("--a 'b c'"), ["--a", "b c"])
+        with self.assertRaisesRegex(BuildError, "quote"): M["split_args"]("--a 'b")
+        prog = self.prog_folder()
+        ok, text = M["try_run"](prog, "My App", "bin/run", None, "Utility", False, False, 5, None, None, False, None, "--x")
+        self.assertIn("args: --x", text)
+        with self.assertRaises(BuildError): M["preview"](prog, "My App", "bin/run", None, "Utility", False, "", "", False, None, (), None, "'")
+
+    def test_an_electron_app_is_found_by_its_sandbox_file(self):
+        d = self.prog_folder(); self.assertEqual(M["electron_args"](d), "")
+        os.makedirs(f"{d}/opt/App"); put(f"{d}/opt/App/chrome-sandbox", "x")
+        self.assertEqual(M["electron_args"](d), "--no-sandbox")
+        root = f"{self.t}/pkg"; os.makedirs(f"{root}/usr/bin"); script(f"{root}/usr/bin/x", "exit 0\n")
+        self.assertEqual(M["package_info"](root, "x")["args"], "")
+
+    def test_cli_adds_no_sandbox_for_electron_unless_told_otherwise(self):
+        d = self.prog_folder(); put(f"{d}/chrome-sandbox", "x")
+        def dry(*extra):
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err): code = M["cli"]([d, "--exe", "bin/run", "--dry-run", *extra])
+            self.assertEqual(code, 0); return out.getvalue(), err.getvalue()
+        out, err = dry(); self.assertIn(' --no-sandbox "$@"', out); self.assertIn("--no-sandbox", err)
+        self.assertNotIn("--no-sandbox", dry("--run-args=")[0])
+        self.assertIn(' --foo "$@"', dry("--run-args=--foo")[0])
+
     def test_cli_mime_shows_in_the_dry_run(self):
         prog, out, err = self.prog_folder(), io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -1276,6 +1303,14 @@ class Window(unittest.TestCase):
         self.w.set_source(a); self.w.preview_it()
         for want in ("StartupWMClass=Wnd\n", "Keywords=x;y;\n"): self.assertIn(want, self.body(self.alerts[-1]))
         self.w.set_source(self.folder("b")); self.w.preview_it(); self.assertNotIn("StartupWMClass", self.body(self.alerts[-1]))
+
+    def test_electron_apps_get_their_start_option_filled_in(self):
+        a, b = self.folder("a"), self.folder("b"); put(f"{a}/chrome-sandbox", "x")
+        self.w.set_source(a); self.assertEqual(self.w.args_row.get_text(), "--no-sandbox")
+        self.w.preview_it(); self.assertIn(' --no-sandbox "$@"', self.body(self.alerts[-1]))
+        self.w.set_source(b); self.assertEqual(self.w.args_row.get_text(), "")
+        self.w.args_row.set_text("--mine"); self.w.set_source(a); self.assertEqual(self.w.args_row.get_text(), "--mine")
+        self.w.args_row.set_text("'"); self.w.preview_it(); self.assertEqual(self.alerts[-1].kw["heading"], "Can't preview it")
 
     def test_a_build_ends_with_a_done_message_that_can_show_the_folder(self):
         import time as _t

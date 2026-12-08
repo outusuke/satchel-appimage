@@ -12,6 +12,7 @@ def run_gui(path=None):
             self.pkg_tmp, self.pkg_busy = None, False    # the folder an opened package is unpacked into
             self.auto_name = ""                         # the name last suggested from the program (see auto_name)
             self.meta = {}                              # window class and keywords from the program's .desktop file
+            self.auto_args = ""                         # the start options last suggested from the program (an Electron app)
             self.auto_mime = ""                         # the file types last suggested from the program's .desktop file
             self.last_dir = self.saved.get("last_dir")  # where the file dialogs open next
             self.out_dir = self.saved.get("out_dir", os.path.expanduser("~"))
@@ -89,6 +90,9 @@ def run_gui(path=None):
             self.mime_row = Adw.EntryRow(title="Files it can open, e.g. pdf, png (optional)",
                                          tooltip_text="File extensions separated by commas, such as pdf, png, txt (MIME types like application/pdf also work). "
                                                       "The file manager then offers the app for those files and hands them to the program.")
+            self.args_row = Adw.EntryRow(title="Start options, e.g. --no-sandbox (optional)",
+                                         tooltip_text="Options the program is always started with. An Electron or Chromium app, such as VS Code or Discord, "
+                                                      "usually needs --no-sandbox inside an AppImage, so it is filled in for you.")
             self.data_row = Adw.SwitchRow(title="Let the program save files (writable data folder)", active=False)
             self.data_row.set_use_markup(False)
             self.data_row.set_subtitle("Turn on if the program saves settings, downloads or other files next to itself "
@@ -101,7 +105,7 @@ def run_gui(path=None):
                                                       "Those files are copied to the data folder once instead of linked. "
                                                       "If the program works without this, leave it empty.")
             self.data_row.connect("notify::active", lambda *_: self.writ_row.set_visible(self.data_row.get_active()))
-            for r in (self.name_row, self.ver_row, self.comment_row, self.icon_row, self.cat_row, self.term_row, self.mime_row, self.bundle_row,
+            for r in (self.name_row, self.ver_row, self.comment_row, self.icon_row, self.cat_row, self.term_row, self.mime_row, self.args_row, self.bundle_row,
                       self.data_row, self.writ_row): g.add(r)
             page.add(g)
 
@@ -317,6 +321,9 @@ def run_gui(path=None):
             new = ", ".join(found)
             self.mime_row.set_text(auto_name(self.mime_row.get_text(), self.auto_mime, new)); self.auto_mime = new
 
+        def fill_args(self, new):
+            self.args_row.set_text(auto_name(self.args_row.get_text(), self.auto_args, new)); self.auto_args = new
+
         def mime_arg(self):
             return [m for m in re.split(r"[,;\s]+", self.mime_row.get_text()) if m]
 
@@ -366,7 +373,7 @@ def run_gui(path=None):
             new = info["name"] or package_hint(path)
             self.name_row.set_text(auto_name(self.name_row.get_text(), self.auto_name, new)); self.auto_name = new
             if info["comment"] and not self.comment_row.get_text(): self.comment_row.set_text(info["comment"])
-            self.fill_mime(info["mime"]); self.meta = info["meta"]
+            self.fill_mime(info["mime"]); self.meta = info["meta"]; self.fill_args(info["args"])
             if info["category"]: self.cat_row.set_selected(CATEGORIES.index(info["category"]))
             if info["terminal"]: self.term_row.set_active(True)
             if info["icon"] and (self.icon is None or self.icon_auto):
@@ -392,6 +399,7 @@ def run_gui(path=None):
                 if found: self.icon, self.icon_auto = found, True; self.icon_row.set_subtitle(found + "  (found in the folder)")
             entry = folder_desktop(path) if is_dir else {}
             self.fill_mime(mime_list(entry.get("MimeType", ""))); self.meta = desktop_meta(entry)
+            self.fill_args(electron_args(path) if is_dir else "")
             self.remember(path)
 
         def choose_icon(self):
@@ -430,7 +438,7 @@ def run_gui(path=None):
             self.cancel_ev = cancel = threading.Event()
             args = (self.src, self.name_row.get_text(), exe, self.icon, CATEGORIES[self.cat_row.get_selected()],
                     self.term_row.get_active(), self.out_dir, None, sandbox, self.ver_row.get_text(), self.log_line, cancel,
-                    self.comment_row.get_text(), self.bundling(), self.data_arg(), self.mime_arg(), self.meta)
+                    self.comment_row.get_text(), self.bundling(), self.data_arg(), self.mime_arg(), self.meta, self.args_row.get_text())
             self.save()
             self.show_log(); self.try_btn.set_sensitive(False); self.prev_btn.set_sensitive(False); self.tool_group.set_sensitive(False)
             self.go.set_label("Cancel"); self.go.remove_css_class("suggested-action"); self.go.add_css_class("destructive-action")
@@ -455,7 +463,7 @@ def run_gui(path=None):
             exe = self.exes[self.exe_row.get_selected()] if self.exes else ""
             sandbox = self.box_row.get_active() and self.box_row.get_visible()
             args = (self.src, self.name_row.get_text(), exe, self.icon, CATEGORIES[self.cat_row.get_selected()],
-                    self.term_row.get_active(), sandbox, 5, self.log_line, None, self.bundling(), self.data_arg())
+                    self.term_row.get_active(), sandbox, 5, self.log_line, None, self.bundling(), self.data_arg(), self.args_row.get_text())
             self.save()
             self.show_log(); self.try_btn.set_sensitive(False); self.go.set_sensitive(False); self.prev_btn.set_sensitive(False)
             self.tool_group.set_sensitive(False); self.try_btn.set_label("Trying…")
@@ -469,7 +477,7 @@ def run_gui(path=None):
             if not self.src: return self.alert("Nothing to preview", "Choose a program file or folder first.")
             exe = self.exes[self.exe_row.get_selected()] if self.exes else ""
             try: ident, desktop, apprun = preview(self.src, self.name_row.get_text(), exe, self.icon, CATEGORIES[self.cat_row.get_selected()],
-                                                  self.term_row.get_active(), self.ver_row.get_text(), self.comment_row.get_text(), self.bundling(), self.data_arg(), self.mime_arg(), self.meta)
+                                                  self.term_row.get_active(), self.ver_row.get_text(), self.comment_row.get_text(), self.bundling(), self.data_arg(), self.mime_arg(), self.meta, self.args_row.get_text())
             except BuildError as e: return self.alert("Can't preview it", str(e))
             self.alert("Files that will be made", f"{ident}.desktop\n{desktop}\nAppRun\n{apprun}")
 

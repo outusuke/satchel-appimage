@@ -104,10 +104,16 @@ def data_copies(src, exe, extra=()):
     return sorted(out)
 
 
-def apprun_script(ident, exe, libs, usr=False, bundled=False, data=None):
+def split_args(text):
+    """The start options typed as one line, as a list (quotes work like in a shell)."""
+    try: return shlex.split(text)
+    except ValueError: raise BuildError("The start options have a quote that is never closed.")
+
+
+def apprun_script(ident, exe, libs, usr=False, bundled=False, data=None, args=()):
     """The text of AppRun: it starts the program, with LD_LIBRARY_PATH pointing at the .so folders packed next to it.
     usr (an unpacked package) also puts the package's usr/bin and usr/share on PATH and XDG_DATA_DIRS; bundled adds
-    the folder linuxdeploy copied libraries into. data (a list of names, possibly empty; None means off) makes AppRun work from a
+    the folder linuxdeploy copied libraries into. args are start options put before the ones the AppImage is given. data (a list of names, possibly empty; None means off) makes AppRun work from a
     writable folder, ~/.local/share/<ident>, because an AppImage is read-only: on each start (the AppImage is mounted somewhere
     new each time) the packed folder's tree is rebuilt there as real folders holding links to the packed files, so the program can
     create files anywhere. Small settings-like files, and the names in data, are copied once and then left alone so the program can change them."""
@@ -140,7 +146,7 @@ def apprun_script(ident, exe, libs, usr=False, bundled=False, data=None):
                 f'find "$APP" -type f \\( {ext} \\) -size -{DATA_COPY_MAX + 1}c -exec sh -c \'A=$1; D=$2; shift 2\n'
                 '  for f; do r=${f#"$A"/}\n    if [ -L "$D/$r" ]; then rm -f "$D/$r" && cp "$f" "$D/$r" && chmod u+w "$D/$r"; fi\n  done\' sh "$APP" "$DATA" {} +\n'
                 'cd "$DATA" || exit 1\n')
-    return out + f'exec "$HERE"/{shlex.quote(f"usr/lib/{ident}/{exe}")} "$@"\n'
+    return out + f'exec "$HERE"/{shlex.quote(f"usr/lib/{ident}/{exe}")} {"".join(shlex.quote(a) + " " for a in args)}"$@"\n'
 
 
 def app_libs(src, exe):
@@ -148,21 +154,21 @@ def app_libs(src, exe):
     return library_dirs(src, 5 if usr_layout(src, exe) else 3) if os.path.isdir(src) else []
 
 
-def preview(src, name, exe, icon, category, terminal, version="", comment="", bundle=False, data=None, mime=(), meta=None):
+def preview(src, name, exe, icon, category, terminal, version="", comment="", bundle=False, data=None, mime=(), meta=None, args=""):
     """(clean name, .desktop text, AppRun text) exactly as a build would write them, with the same checks and without
     copying anything."""
     name, version, comment, ident, exe, _ext = check_inputs(src, name, exe, icon, category, version, comment)
-    real = os.path.realpath(src)
+    real, args = os.path.realpath(src), split_args(args)
     return (ident, desktop_file(ident, name, category, terminal, version, comment, mime, meta),
-            apprun_script(ident, exe, app_libs(real, exe), usr_layout(real, exe), bundle, None if data is None else data_copies(real, exe, data)))
+            apprun_script(ident, exe, app_libs(real, exe), usr_layout(real, exe), bundle, None if data is None else data_copies(real, exe, data), args))
 
 
-def make_appdir(src, name, exe, icon, category, terminal, appdir, version="", comment="", bundle=False, log=None, cancel=None, bwrap=None, data=None, mime=(), meta=None):
+def make_appdir(src, name, exe, icon, category, terminal, appdir, version="", comment="", bundle=False, log=None, cancel=None, bwrap=None, data=None, mime=(), meta=None, args=""):
     """Lay out an AppDir in appdir (must not exist). src is a file or a folder; exe is the program to start,
     relative to the folder (ignored for a single file). With bundle, linuxdeploy copies the libraries the program needs into
     the AppDir. data (None = off, else a list of extra names to copy) makes AppRun use a writable data folder (see apprun_script). Returns the clean name used for files."""
     name, version, comment, ident, exe, ext = check_inputs(src, name, exe, icon, category, version, comment)
-    src = os.path.realpath(src)
+    src, args = os.path.realpath(src), split_args(args)
     lib = f"{appdir}/usr/lib/{ident}"
     os.makedirs(lib)
     if os.path.isdir(src):
@@ -184,6 +190,6 @@ def make_appdir(src, name, exe, icon, category, terminal, appdir, version="", co
     with open(f"{appdir}/{ident}.desktop", "w") as f: f.write(desktop_file(ident, name, category, terminal, version, comment, mime, meta))
     shutil.copy2(f"{appdir}/{ident}.desktop", f"{appdir}/usr/share/applications/{ident}.desktop")
     if bundle: bundle_libraries(appdir, ident, exe, log, cancel, bwrap)
-    with open(f"{appdir}/AppRun", "w") as f: f.write(apprun_script(ident, exe, app_libs(src, exe), usr_layout(src, exe), bundle, None if data is None else data_copies(src, exe, data)))
+    with open(f"{appdir}/AppRun", "w") as f: f.write(apprun_script(ident, exe, app_libs(src, exe), usr_layout(src, exe), bundle, None if data is None else data_copies(src, exe, data), args))
     os.chmod(f"{appdir}/AppRun", 0o755)
     return ident

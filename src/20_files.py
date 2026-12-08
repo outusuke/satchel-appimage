@@ -52,6 +52,16 @@ def is_program(path):
     return head == b"\x7fELF" or head[:2] == b"#!"
 
 
+def electron_args(folder, depth=5):
+    """The option --no-sandbox when folder holds an Electron or Chromium app (it has a chrome-sandbox file), since such an
+    app cannot start its own sandbox from inside an AppImage; empty otherwise."""
+    base = os.path.realpath(folder)
+    for root, dirs, files in os.walk(base):
+        if root[len(base):].count(os.sep) >= depth: dirs[:] = []
+        if "chrome-sandbox" in files: return "--no-sandbox"
+    return ""
+
+
 def find_executables(folder):
     """Programs at most two folders deep, as paths relative to folder (shallowest first): ELF files and #! scripts,
     no .so files, no links that lead outside the folder."""

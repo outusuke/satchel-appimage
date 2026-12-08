@@ -20,6 +20,9 @@ def cli(argv):
                         "for a program that changes a big file in place; repeatable")
     p.add_argument("--mime", action="append", default=[], metavar="TYPE",
                    help="offer the app for files of this kind, given as an extension (pdf) or a MIME type (application/pdf), and pass them to the program; repeatable (default: the ones the program's own .desktop file lists)")
+    p.add_argument("--run-args", default=None, metavar="OPTIONS",
+                   help="options the program is always started with, as one string (write --run-args=--no-sandbox); "
+                        "default: --no-sandbox for an Electron or Chromium app, nothing for others; --run-args= turns that off")
     p.add_argument("--out", default=".", help="folder for the result (default: here)")
     p.add_argument("--sandbox", action="store_true", help="run appimagetool (or the test run) inside bubblewrap")
     p.add_argument("--try", dest="try_first", action="store_true",
@@ -82,21 +85,25 @@ def cli_run(a):
     if a.writable and not a.writable_data: print("--writable only works together with --writable-data.", file=sys.stderr); return 1
     log = (lambda line: print(line, file=sys.stderr)) if a.verbose else None
     note = packing_notes(a.source, a.exe, a.bundle_libs)
+    args = a.run_args
+    if args is None:
+        args = electron_args(a.source) if os.path.isdir(a.source) else ""
+        if args: print(f"Electron or Chromium app found: it will start with {args} (--run-args= turns this off).", file=sys.stderr)
     if not a.icon and os.path.isdir(a.source):
         a.icon = find_icon(a.source, (os.path.basename(os.path.realpath(a.source)), os.path.basename(a.exe)))
         if a.icon: print(f"Icon found in the folder: {a.icon}", file=sys.stderr)
     try:
         if a.dry_run:
-            ident, desktop, apprun = preview(a.source, name, a.exe, a.icon, a.category, a.terminal, a.version, a.comment, a.bundle_libs, data, a.mime, a.meta)
+            ident, desktop, apprun = preview(a.source, name, a.exe, a.icon, a.category, a.terminal, a.version, a.comment, a.bundle_libs, data, a.mime, a.meta, args)
             print(f"--- {ident}.desktop ---\n{desktop}\n--- AppRun ---\n{apprun}", end="")
             if note: print(note, file=sys.stderr)
             return 0
         if a.try_first:
-            ok, text = try_run(a.source, name, a.exe, a.icon, a.category, a.terminal, a.sandbox, a.seconds, log, None, a.bundle_libs, data)
+            ok, text = try_run(a.source, name, a.exe, a.icon, a.category, a.terminal, a.sandbox, a.seconds, log, None, a.bundle_libs, data, args)
             print(text)
             if note: print(note, file=sys.stderr)
             return 0 if ok else 1
-        print(build(a.source, name, a.exe, a.icon, a.category, a.terminal, os.path.abspath(a.out), None, a.sandbox, a.version, log, None, a.comment, a.bundle_libs, data, a.mime, a.meta))
+        print(build(a.source, name, a.exe, a.icon, a.category, a.terminal, os.path.abspath(a.out), None, a.sandbox, a.version, log, None, a.comment, a.bundle_libs, data, a.mime, a.meta, args))
     except BuildError as e:
         print(e, file=sys.stderr)
         return 1
