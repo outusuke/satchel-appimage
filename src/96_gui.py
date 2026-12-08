@@ -11,6 +11,7 @@ def run_gui(path=None):
             self.src, self.icon, self.exes, self.icon_auto = None, None, [], False
             self.pkg_tmp, self.pkg_busy = None, False    # the folder an opened package is unpacked into
             self.auto_name = ""                         # the name last suggested from the program (see auto_name)
+            self.metainfo = ""                          # the store description (AppStream file) the program carries
             self.meta = {}                              # window class and keywords from the program's .desktop file
             self.auto_args = ""                         # the start options last suggested from the program (an Electron app)
             self.auto_mime = ""                         # the file types last suggested from the program's .desktop file
@@ -373,7 +374,7 @@ def run_gui(path=None):
             new = info["name"] or package_hint(path)
             self.name_row.set_text(auto_name(self.name_row.get_text(), self.auto_name, new)); self.auto_name = new
             if info["comment"] and not self.comment_row.get_text(): self.comment_row.set_text(info["comment"])
-            self.fill_mime(info["mime"]); self.meta = info["meta"]; self.fill_args(info["args"])
+            self.fill_mime(info["mime"]); self.meta = info["meta"]; self.fill_args(info["args"]); self.metainfo = info["metainfo"]
             if info["category"]: self.cat_row.set_selected(CATEGORIES.index(info["category"]))
             if info["terminal"]: self.term_row.set_active(True)
             if info["icon"] and (self.icon is None or self.icon_auto):
@@ -399,7 +400,7 @@ def run_gui(path=None):
                 if found: self.icon, self.icon_auto = found, True; self.icon_row.set_subtitle(found + "  (found in the folder)")
             entry = folder_desktop(path) if is_dir else {}
             self.fill_mime(mime_list(entry.get("MimeType", ""))); self.meta = desktop_meta(entry)
-            self.fill_args(electron_args(path) if is_dir else "")
+            self.fill_args(electron_args(path) if is_dir else ""); self.metainfo = find_metainfo(path) if is_dir else ""
             self.remember(path)
 
         def choose_icon(self):
@@ -438,7 +439,7 @@ def run_gui(path=None):
             self.cancel_ev = cancel = threading.Event()
             args = (self.src, self.name_row.get_text(), exe, self.icon, CATEGORIES[self.cat_row.get_selected()],
                     self.term_row.get_active(), self.out_dir, None, sandbox, self.ver_row.get_text(), self.log_line, cancel,
-                    self.comment_row.get_text(), self.bundling(), self.data_arg(), self.mime_arg(), self.meta, self.args_row.get_text())
+                    self.comment_row.get_text(), self.bundling(), self.data_arg(), self.mime_arg(), self.meta, self.args_row.get_text(), self.metainfo)
             self.save()
             self.show_log(); self.try_btn.set_sensitive(False); self.prev_btn.set_sensitive(False); self.tool_group.set_sensitive(False)
             self.go.set_label("Cancel"); self.go.remove_css_class("suggested-action"); self.go.add_css_class("destructive-action")
@@ -479,7 +480,8 @@ def run_gui(path=None):
             try: ident, desktop, apprun = preview(self.src, self.name_row.get_text(), exe, self.icon, CATEGORIES[self.cat_row.get_selected()],
                                                   self.term_row.get_active(), self.ver_row.get_text(), self.comment_row.get_text(), self.bundling(), self.data_arg(), self.mime_arg(), self.meta, self.args_row.get_text())
             except BuildError as e: return self.alert("Can't preview it", str(e))
-            self.alert("Files that will be made", f"{ident}.desktop\n{desktop}\nAppRun\n{apprun}")
+            store = f"\nusr/share/metainfo/{ident}.appdata.xml (copied from the program)\n" if self.metainfo else ""
+            self.alert("Files that will be made", f"{ident}.desktop\n{desktop}\nAppRun\n{apprun}{store}")
 
         def tried(self, result, err):
             self.try_btn.set_sensitive(True); self.try_btn.set_label("Try it first"); self.prev_btn.set_sensitive(True)

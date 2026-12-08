@@ -361,9 +361,36 @@ def folder_desktop(folder, depth=4):
     return {}
 
 
+METAINFO_DIRS = ("usr/share/metainfo", "usr/share/appdata", "share/metainfo", "share/appdata", "")
+MAX_METAINFO = 1024 * 1024
+
+
+def metainfo_names(path):
+    """The ids a store description gives for its app: the <id> and the desktop-id <launchable>, without a .desktop ending."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f: text = f.read(MAX_METAINFO)
+    except OSError: return set()
+    found = re.findall(r"<id>\s*([^<\s]+)\s*</id>|<launchable[^>]*>\s*([^<\s]+)\s*</launchable>", text)
+    return {(a or b).removesuffix(".desktop") for a, b in found}
+
+
+def find_metainfo(root, stem=""):
+    """The store description (AppStream .metainfo.xml or .appdata.xml file) the program carries, as a path, or ''. When there
+    are several, the one for the .desktop file called stem.desktop; if none fits, none is used."""
+    base, found = os.path.realpath(root), []
+    for sub in METAINFO_DIRS:
+        d = os.path.join(base, sub)
+        if not os.path.isdir(d): continue
+        for fn in sorted(os.listdir(d)):
+            p = os.path.realpath(os.path.join(d, fn))
+            if fn.endswith((".metainfo.xml", ".appdata.xml")) and os.path.isfile(p) and p.startswith(base + os.sep): found.append(p)
+    if len(found) > 1: found = [p for p in found if stem and stem in metainfo_names(p)]
+    return found[0] if len(found) == 1 else ""
+
+
 def package_info(root, hint=""):
     """What an unpacked package says about itself: its programs (usr/bin, usr/games, opt), the one to start, and the
-    name, description, category, terminal flag, file types, window class, keywords and icon from its .desktop file, and the start options it needs. Missing things are '' or None."""
+    name, description, category, terminal flag, file types, window class, keywords and icon from its .desktop file, the start options it needs and its store description. Missing things are '' or None."""
     root = os.path.realpath(root)
     every = find_executables(root)
     exes = [e for e in every if e.startswith(("usr/bin/", "usr/games/", "opt/"))] or every
@@ -372,7 +399,7 @@ def package_info(root, hint=""):
     if os.path.isdir(apps):
         for fn in sorted(os.listdir(apps)):
             d = parse_desktop(os.path.join(apps, fn)) if fn.endswith(".desktop") else {}
-            if d.get("Type", "Application") == "Application" and d.get("NoDisplay", "").lower() != "true": entries.append(d)
+            if d.get("Type", "Application") == "Application" and d.get("NoDisplay", "").lower() != "true": entries.append({**d, "_file": fn})
     def exec_name(d):
         words = [w for w in d.get("Exec", "").split() if w != "env" and "=" not in w]
         return os.path.basename(words[0]) if words else ""
@@ -390,4 +417,4 @@ def package_info(root, hint=""):
     return {"exes": exes, "exe": exe, "name": entry.get("Name", ""), "comment": entry.get("Comment", ""),
             "category": category, "terminal": entry.get("Terminal", "").lower() == "true", "icon": icon,
             "mime": mime_list(entry.get("MimeType", "")), "meta": desktop_meta(entry),
-            "args": electron_args(root)}
+            "args": electron_args(root), "metainfo": find_metainfo(root, entry.get("_file", "").removesuffix(".desktop"))}

@@ -1,4 +1,4 @@
-def build(src, name, exe, icon, category, terminal, out_dir, tool=None, sandbox=False, version="", log=None, cancel=None, comment="", bundle=False, data=None, mime=(), meta=None, args=""):
+def build(src, name, exe, icon, category, terminal, out_dir, tool=None, sandbox=False, version="", log=None, cancel=None, comment="", bundle=False, data=None, mime=(), meta=None, args="", metainfo=""):
     """Make the AppDir in a temporary folder, run appimagetool on it (optionally inside bubblewrap), and move the
     result to out_dir. Returns the path of the .AppImage. A version goes into the desktop file, the file name and
     the VERSION variable that appimagetool reads; a comment goes into the desktop file. log(line) is called with the tool's output while it runs; setting
@@ -15,12 +15,13 @@ def build(src, name, exe, icon, category, terminal, out_dir, tool=None, sandbox=
         tmp = os.path.realpath(tmp)
         appdir = f"{tmp}/AppDir"
         if log: log("Making the app folder…")
-        ident = make_appdir(src, name, exe, icon, category, terminal, appdir, version, comment, bundle, log, cancel, bwrap, data, mime, meta, args)
+        ident = make_appdir(src, name, exe, icon, category, terminal, appdir, version, comment, bundle, log, cancel, bwrap, data, mime, meta, args, metainfo)
         arch = platform.machine()
         stem = f"{ident}-{clean(version)}-{arch}" if version else f"{ident}-{arch}"
         built = f"{tmp}/{stem}.AppImage"
-        if bwrap: cmd, env = bwrap_cmd(bwrap, prog, share, runtime, appdir, built, tmp, arch, os.path.realpath(os.path.expanduser("~")), not runtime, version), os.environ
-        else: cmd, env = [prog, *(["--runtime-file", runtime] if runtime else []), appdir, built], {**os.environ, "ARCH": arch, **({"VERSION": version} if version else {})}
+        flags = ["--no-appstream"] if os.path.isfile(f"{appdir}/usr/share/metainfo/{ident}.appdata.xml") else []     # a copied description must not stop the build
+        if bwrap: cmd, env = bwrap_cmd(bwrap, prog, share, runtime, appdir, built, tmp, arch, os.path.realpath(os.path.expanduser("~")), not runtime, version, flags), os.environ
+        else: cmd, env = [prog, *flags, *(["--runtime-file", runtime] if runtime else []), appdir, built], {**os.environ, "ARCH": arch, **({"VERSION": version} if version else {})}
         code, text, _ = run_streaming(cmd, env, tmp, log, cancel, 600, own_group=not bwrap)
         if code != 0 or not os.path.isfile(built):
             hint = "\n\n(If the sandbox is the problem, switch it off and try again.)" if bwrap else ""

@@ -8,6 +8,7 @@
 #        satchel PROGRAM [--name N] [--exe E] [--icon I] [--category C] [--version V] [--comment T] [--terminal]
 #                             [--bundle-libs] [--out DIR] [--sandbox] [--try [--seconds S]] [--dry-run] [-v]
 #        satchel --install | --uninstall   (copy to ~/.local/bin and add to / remove from the app menu)
+import xml.etree.ElementTree as ET
 import collections, glob, hashlib, json, mimetypes, os, platform, re, shlex, shutil, signal, stat, struct, subprocess, sys, tarfile, tempfile, threading, time, unicodedata, zipfile, zlib
 
 
@@ -815,9 +816,36 @@ def folder_desktop(folder, depth=4):
     return {}
 
 
+METAINFO_DIRS = ("usr/share/metainfo", "usr/share/appdata", "share/metainfo", "share/appdata", "")
+MAX_METAINFO = 1024 * 1024
+
+
+def metainfo_names(path):
+    """The ids a store description gives for its app: the <id> and the desktop-id <launchable>, without a .desktop ending."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f: text = f.read(MAX_METAINFO)
+    except OSError: return set()
+    found = re.findall(r"<id>\s*([^<\s]+)\s*</id>|<launchable[^>]*>\s*([^<\s]+)\s*</launchable>", text)
+    return {(a or b).removesuffix(".desktop") for a, b in found}
+
+
+def find_metainfo(root, stem=""):
+    """The store description (AppStream .metainfo.xml or .appdata.xml file) the program carries, as a path, or ''. When there
+    are several, the one for the .desktop file called stem.desktop; if none fits, none is used."""
+    base, found = os.path.realpath(root), []
+    for sub in METAINFO_DIRS:
+        d = os.path.join(base, sub)
+        if not os.path.isdir(d): continue
+        for fn in sorted(os.listdir(d)):
+            p = os.path.realpath(os.path.join(d, fn))
+            if fn.endswith((".metainfo.xml", ".appdata.xml")) and os.path.isfile(p) and p.startswith(base + os.sep): found.append(p)
+    if len(found) > 1: found = [p for p in found if stem and stem in metainfo_names(p)]
+    return found[0] if len(found) == 1 else ""
+
+
 def package_info(root, hint=""):
     """What an unpacked package says about itself: its programs (usr/bin, usr/games, opt), the one to start, and the
-    name, description, category, terminal flag, file types, window class, keywords and icon from its .desktop file, and the start options it needs. Missing things are '' or None."""
+    name, description, category, terminal flag, file types, window class, keywords and icon from its .desktop file, the start options it needs and its store description. Missing things are '' or None."""
     root = os.path.realpath(root)
     every = find_executables(root)
     exes = [e for e in every if e.startswith(("usr/bin/", "usr/games/", "opt/"))] or every
@@ -826,7 +854,7 @@ def package_info(root, hint=""):
     if os.path.isdir(apps):
         for fn in sorted(os.listdir(apps)):
             d = parse_desktop(os.path.join(apps, fn)) if fn.endswith(".desktop") else {}
-            if d.get("Type", "Application") == "Application" and d.get("NoDisplay", "").lower() != "true": entries.append(d)
+            if d.get("Type", "Application") == "Application" and d.get("NoDisplay", "").lower() != "true": entries.append({**d, "_file": fn})
     def exec_name(d):
         words = [w for w in d.get("Exec", "").split() if w != "env" and "=" not in w]
         return os.path.basename(words[0]) if words else ""
@@ -844,7 +872,7 @@ def package_info(root, hint=""):
     return {"exes": exes, "exe": exe, "name": entry.get("Name", ""), "comment": entry.get("Comment", ""),
             "category": category, "terminal": entry.get("Terminal", "").lower() == "true", "icon": icon,
             "mime": mime_list(entry.get("MimeType", "")), "meta": desktop_meta(entry),
-            "args": electron_args(root)}
+            "args": electron_args(root), "metainfo": find_metainfo(root, entry.get("_file", "").removesuffix(".desktop"))}
 
 
 def need_bwrap():
@@ -905,10 +933,10 @@ def bwrap_base(bwrap, show, work, arch, home, net, version="", display=False):
     return a + ["--chdir", work, "--"]
 
 
-def bwrap_cmd(bwrap, exe, share, runtime, appdir, out, work, arch, home, net, version=""):
+def bwrap_cmd(bwrap, exe, share, runtime, appdir, out, work, arch, home, net, version="", flags=()):
     """appimagetool inside bubblewrap (see bwrap_base). A tool or runtime file inside your home is shown read-only."""
     return (bwrap_base(bwrap, (share or exe, runtime), work, arch, home, net, version)
-            + [exe, *(["--runtime-file", runtime] if runtime else []), appdir, out])
+            + [exe, *flags, *(["--runtime-file", runtime] if runtime else []), appdir, out])
 
 
 def run_streaming(cmd, env, cwd, log=None, cancel=None, timeout=600, timeout_is_error=True, own_group=True):
@@ -1283,6 +1311,19 @@ def desktop_file(ident, name, category, terminal, version="", comment="", mime=(
             + (f"X-AppImage-Version={desktop_text(version)}\n" if version else ""))
 
 
+def copy_metainfo(path, appdir, ident):
+    """Put the program's own store description where appimagetool looks for it (named after the .desktop file), pointing at the
+    .desktop file Satchel makes. A file that is not a readable AppStream description is left out. True when it was copied."""
+    try:
+        with open(path, "rb") as f: raw = f.read(MAX_METAINFO + 1)
+        if len(raw) > MAX_METAINFO or ET.fromstring(raw).tag != "component": return False
+    except (OSError, ET.ParseError): return False
+    raw = re.sub(rb'(<launchable[^>]*type="desktop-id"[^>]*>)[^<]*(</launchable>)', lambda m: m.group(1) + f"{ident}.desktop".encode() + m.group(2), raw)
+    os.makedirs(f"{appdir}/usr/share/metainfo", exist_ok=True)
+    with open(f"{appdir}/usr/share/metainfo/{ident}.appdata.xml", "wb") as f: f.write(raw)
+    return True
+
+
 def usr_layout(src, exe):
     """True when src is an unpacked package: a usr/ tree with share/ in it and a program under usr/ or opt/."""
     return (os.path.isdir(os.path.join(src, "usr", "share"))
@@ -1363,7 +1404,7 @@ def preview(src, name, exe, icon, category, terminal, version="", comment="", bu
             apprun_script(ident, exe, app_libs(real, exe), usr_layout(real, exe), bundle, None if data is None else data_copies(real, exe, data), args))
 
 
-def make_appdir(src, name, exe, icon, category, terminal, appdir, version="", comment="", bundle=False, log=None, cancel=None, bwrap=None, data=None, mime=(), meta=None, args=""):
+def make_appdir(src, name, exe, icon, category, terminal, appdir, version="", comment="", bundle=False, log=None, cancel=None, bwrap=None, data=None, mime=(), meta=None, args="", metainfo=""):
     """Lay out an AppDir in appdir (must not exist). src is a file or a folder; exe is the program to start,
     relative to the folder (ignored for a single file). With bundle, linuxdeploy copies the libraries the program needs into
     the AppDir. data (None = off, else a list of extra names to copy) makes AppRun use a writable data folder (see apprun_script). Returns the clean name used for files."""
@@ -1389,13 +1430,14 @@ def make_appdir(src, name, exe, icon, category, terminal, appdir, version="", co
     os.makedirs(f"{appdir}/usr/share/applications", exist_ok=True)
     with open(f"{appdir}/{ident}.desktop", "w") as f: f.write(desktop_file(ident, name, category, terminal, version, comment, mime, meta))
     shutil.copy2(f"{appdir}/{ident}.desktop", f"{appdir}/usr/share/applications/{ident}.desktop")
+    if metainfo: copy_metainfo(metainfo, appdir, ident)
     if bundle: bundle_libraries(appdir, ident, exe, log, cancel, bwrap)
     with open(f"{appdir}/AppRun", "w") as f: f.write(apprun_script(ident, exe, app_libs(src, exe), usr_layout(src, exe), bundle, None if data is None else data_copies(src, exe, data), args))
     os.chmod(f"{appdir}/AppRun", 0o755)
     return ident
 
 
-def build(src, name, exe, icon, category, terminal, out_dir, tool=None, sandbox=False, version="", log=None, cancel=None, comment="", bundle=False, data=None, mime=(), meta=None, args=""):
+def build(src, name, exe, icon, category, terminal, out_dir, tool=None, sandbox=False, version="", log=None, cancel=None, comment="", bundle=False, data=None, mime=(), meta=None, args="", metainfo=""):
     """Make the AppDir in a temporary folder, run appimagetool on it (optionally inside bubblewrap), and move the
     result to out_dir. Returns the path of the .AppImage. A version goes into the desktop file, the file name and
     the VERSION variable that appimagetool reads; a comment goes into the desktop file. log(line) is called with the tool's output while it runs; setting
@@ -1412,12 +1454,13 @@ def build(src, name, exe, icon, category, terminal, out_dir, tool=None, sandbox=
         tmp = os.path.realpath(tmp)
         appdir = f"{tmp}/AppDir"
         if log: log("Making the app folder…")
-        ident = make_appdir(src, name, exe, icon, category, terminal, appdir, version, comment, bundle, log, cancel, bwrap, data, mime, meta, args)
+        ident = make_appdir(src, name, exe, icon, category, terminal, appdir, version, comment, bundle, log, cancel, bwrap, data, mime, meta, args, metainfo)
         arch = platform.machine()
         stem = f"{ident}-{clean(version)}-{arch}" if version else f"{ident}-{arch}"
         built = f"{tmp}/{stem}.AppImage"
-        if bwrap: cmd, env = bwrap_cmd(bwrap, prog, share, runtime, appdir, built, tmp, arch, os.path.realpath(os.path.expanduser("~")), not runtime, version), os.environ
-        else: cmd, env = [prog, *(["--runtime-file", runtime] if runtime else []), appdir, built], {**os.environ, "ARCH": arch, **({"VERSION": version} if version else {})}
+        flags = ["--no-appstream"] if os.path.isfile(f"{appdir}/usr/share/metainfo/{ident}.appdata.xml") else []     # a copied description must not stop the build
+        if bwrap: cmd, env = bwrap_cmd(bwrap, prog, share, runtime, appdir, built, tmp, arch, os.path.realpath(os.path.expanduser("~")), not runtime, version, flags), os.environ
+        else: cmd, env = [prog, *flags, *(["--runtime-file", runtime] if runtime else []), appdir, built], {**os.environ, "ARCH": arch, **({"VERSION": version} if version else {})}
         code, text, _ = run_streaming(cmd, env, tmp, log, cancel, 600, own_group=not bwrap)
         if code != 0 or not os.path.isfile(built):
             hint = "\n\n(If the sandbox is the problem, switch it off and try again.)" if bwrap else ""
@@ -1500,7 +1543,7 @@ def cli(argv):
     p.add_argument("--uninstall", action="store_true", help="remove what --install made")
     p.add_argument("-v", "--verbose", action="store_true", help="show the output while it runs")
     a = p.parse_args(argv)
-    a.meta = {}
+    a.meta, a.metainfo = {}, ""
     if a.install or a.uninstall:
         try:
             if a.install:
@@ -1517,7 +1560,7 @@ def cli(argv):
     if not is_package(a.source):
         a.category = a.category or "Utility"
         entry = folder_desktop(a.source) if os.path.isdir(a.source) else {}
-        a.meta = desktop_meta(entry)
+        a.meta, a.metainfo = desktop_meta(entry), find_metainfo(a.source) if os.path.isdir(a.source) else ""
         if not a.mime:
             a.mime = mime_list(entry.get("MimeType", ""))
             if a.mime: print(f"File types found in the folder: {', '.join(a.mime)}", file=sys.stderr)
@@ -1535,7 +1578,7 @@ def cli(argv):
             return 1
         a.name, a.exe = a.name or info["name"] or hint, a.exe or info["exe"]
         a.icon, a.comment, a.mime = a.icon or info["icon"], a.comment or info["comment"], a.mime or info["mime"]
-        a.meta = info["meta"]
+        a.meta, a.metainfo = info["meta"], info["metainfo"]
         a.category, a.terminal = a.category or info["category"] or "Utility", a.terminal or info["terminal"]
         print(f"From the package or archive: program {a.exe}, name {a.name}" + (f", icon {os.path.relpath(a.icon, root)}" if a.icon else ""),
               file=sys.stderr)
@@ -1552,6 +1595,7 @@ def cli_run(a):
     if a.writable and not a.writable_data: print("--writable only works together with --writable-data.", file=sys.stderr); return 1
     log = (lambda line: print(line, file=sys.stderr)) if a.verbose else None
     note = packing_notes(a.source, a.exe, a.bundle_libs)
+    if a.metainfo: print(f"Store description found: {os.path.basename(a.metainfo)} (it is copied into the AppImage).", file=sys.stderr)
     args = a.run_args
     if args is None:
         args = electron_args(a.source) if os.path.isdir(a.source) else ""
@@ -1570,7 +1614,7 @@ def cli_run(a):
             print(text)
             if note: print(note, file=sys.stderr)
             return 0 if ok else 1
-        print(build(a.source, name, a.exe, a.icon, a.category, a.terminal, os.path.abspath(a.out), None, a.sandbox, a.version, log, None, a.comment, a.bundle_libs, data, a.mime, a.meta, args))
+        print(build(a.source, name, a.exe, a.icon, a.category, a.terminal, os.path.abspath(a.out), None, a.sandbox, a.version, log, None, a.comment, a.bundle_libs, data, a.mime, a.meta, args, a.metainfo))
     except BuildError as e:
         print(e, file=sys.stderr)
         return 1
@@ -1619,6 +1663,7 @@ def run_gui(path=None):
             self.src, self.icon, self.exes, self.icon_auto = None, None, [], False
             self.pkg_tmp, self.pkg_busy = None, False    # the folder an opened package is unpacked into
             self.auto_name = ""                         # the name last suggested from the program (see auto_name)
+            self.metainfo = ""                          # the store description (AppStream file) the program carries
             self.meta = {}                              # window class and keywords from the program's .desktop file
             self.auto_args = ""                         # the start options last suggested from the program (an Electron app)
             self.auto_mime = ""                         # the file types last suggested from the program's .desktop file
@@ -1981,7 +2026,7 @@ def run_gui(path=None):
             new = info["name"] or package_hint(path)
             self.name_row.set_text(auto_name(self.name_row.get_text(), self.auto_name, new)); self.auto_name = new
             if info["comment"] and not self.comment_row.get_text(): self.comment_row.set_text(info["comment"])
-            self.fill_mime(info["mime"]); self.meta = info["meta"]; self.fill_args(info["args"])
+            self.fill_mime(info["mime"]); self.meta = info["meta"]; self.fill_args(info["args"]); self.metainfo = info["metainfo"]
             if info["category"]: self.cat_row.set_selected(CATEGORIES.index(info["category"]))
             if info["terminal"]: self.term_row.set_active(True)
             if info["icon"] and (self.icon is None or self.icon_auto):
@@ -2007,7 +2052,7 @@ def run_gui(path=None):
                 if found: self.icon, self.icon_auto = found, True; self.icon_row.set_subtitle(found + "  (found in the folder)")
             entry = folder_desktop(path) if is_dir else {}
             self.fill_mime(mime_list(entry.get("MimeType", ""))); self.meta = desktop_meta(entry)
-            self.fill_args(electron_args(path) if is_dir else "")
+            self.fill_args(electron_args(path) if is_dir else ""); self.metainfo = find_metainfo(path) if is_dir else ""
             self.remember(path)
 
         def choose_icon(self):
@@ -2046,7 +2091,7 @@ def run_gui(path=None):
             self.cancel_ev = cancel = threading.Event()
             args = (self.src, self.name_row.get_text(), exe, self.icon, CATEGORIES[self.cat_row.get_selected()],
                     self.term_row.get_active(), self.out_dir, None, sandbox, self.ver_row.get_text(), self.log_line, cancel,
-                    self.comment_row.get_text(), self.bundling(), self.data_arg(), self.mime_arg(), self.meta, self.args_row.get_text())
+                    self.comment_row.get_text(), self.bundling(), self.data_arg(), self.mime_arg(), self.meta, self.args_row.get_text(), self.metainfo)
             self.save()
             self.show_log(); self.try_btn.set_sensitive(False); self.prev_btn.set_sensitive(False); self.tool_group.set_sensitive(False)
             self.go.set_label("Cancel"); self.go.remove_css_class("suggested-action"); self.go.add_css_class("destructive-action")
@@ -2087,7 +2132,8 @@ def run_gui(path=None):
             try: ident, desktop, apprun = preview(self.src, self.name_row.get_text(), exe, self.icon, CATEGORIES[self.cat_row.get_selected()],
                                                   self.term_row.get_active(), self.ver_row.get_text(), self.comment_row.get_text(), self.bundling(), self.data_arg(), self.mime_arg(), self.meta, self.args_row.get_text())
             except BuildError as e: return self.alert("Can't preview it", str(e))
-            self.alert("Files that will be made", f"{ident}.desktop\n{desktop}\nAppRun\n{apprun}")
+            store = f"\nusr/share/metainfo/{ident}.appdata.xml (copied from the program)\n" if self.metainfo else ""
+            self.alert("Files that will be made", f"{ident}.desktop\n{desktop}\nAppRun\n{apprun}{store}")
 
         def tried(self, result, err):
             self.try_btn.set_sensitive(True); self.try_btn.set_label("Try it first"); self.prev_btn.set_sensitive(True)

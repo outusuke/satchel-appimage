@@ -77,6 +77,10 @@ def make_rpm(path, entries, compress="xz"):
 DESKTOP = b"[Desktop Entry]\nType=Application\nName=Fox Browser\nName[de]=Fuchs\nComment=Browse\nExec=/usr/bin/fox %u\nIcon=fox\nCategories=Network;WebBrowser;\n"
 
 
+META_XML = ('<?xml version="1.0"?>\n<component type="desktop-application">\n <id>org.ex.fox</id>\n'
+            ' <launchable type="desktop-id">fox.desktop</launchable>\n <name>Fox</name>\n</component>\n')
+
+
 class Logic(unittest.TestCase):
     def setUp(self):
         self._t = tempfile.TemporaryDirectory(); self.t = os.path.realpath(self._t.name)
@@ -632,6 +636,38 @@ class Logic(unittest.TestCase):
         out, err = dry(); self.assertIn(' --no-sandbox "$@"', out); self.assertIn("--no-sandbox", err)
         self.assertNotIn("--no-sandbox", dry("--run-args=")[0])
         self.assertIn(' --foo "$@"', dry("--run-args=--foo")[0])
+
+    def test_a_store_description_is_found_and_copied(self):
+        d = self.prog_folder(); self.assertEqual(M["find_metainfo"](d), "")
+        os.makedirs(f"{d}/usr/share/metainfo"); one = f"{d}/usr/share/metainfo/org.ex.fox.metainfo.xml"; put(one, META_XML)
+        self.assertEqual(M["find_metainfo"](d), one)
+        put(f"{d}/usr/share/metainfo/org.ex.other.appdata.xml", META_XML.replace("fox", "other"))
+        self.assertEqual(M["find_metainfo"](d), ""); self.assertEqual(M["find_metainfo"](d, "fox"), one)      # several: only a match counts
+        self.assertEqual(M["find_metainfo"](d, "nothing"), "")
+        ad = f"{self.t}/AD"; M["make_appdir"](d, "My App", "bin/run", None, "Utility", False, ad, "", "", False, None, None, None, None, (), None, "", one)
+        text = get(f"{ad}/usr/share/metainfo/My_App.appdata.xml")
+        self.assertIn('<launchable type="desktop-id">My_App.desktop</launchable>', text); self.assertIn("<id>org.ex.fox</id>", text)
+
+    def test_a_bad_or_outside_store_description_is_not_used(self):
+        d = self.prog_folder(); os.makedirs(f"{d}/share/metainfo"); bad = f"{d}/share/metainfo/a.appdata.xml"
+        put(bad, "not xml at all"); ad = f"{self.t}/AD"
+        M["make_appdir"](d, "My App", "bin/run", None, "Utility", False, ad, "", "", False, None, None, None, None, (), None, "", bad)
+        self.assertFalse(os.path.exists(f"{ad}/usr/share/metainfo"))
+        put(f"{self.t}/outside.appdata.xml", META_XML); os.symlink(f"{self.t}/outside.appdata.xml", f"{d}/share/metainfo/b.appdata.xml")
+        os.remove(bad); self.assertEqual(M["find_metainfo"](d), "")
+
+    def test_a_package_gives_its_store_description_and_the_build_skips_the_check(self):
+        root = f"{self.t}/pkg"; os.makedirs(f"{root}/usr/bin"); os.makedirs(f"{root}/usr/share/applications"); os.makedirs(f"{root}/usr/share/metainfo")
+        script(f"{root}/usr/bin/fox", "exit 0\n"); put(f"{root}/usr/share/applications/fox.desktop", DESKTOP.decode())
+        put(f"{root}/usr/share/metainfo/org.ex.fox.metainfo.xml", META_XML)
+        info = M["package_info"](root, "fox"); self.assertTrue(info["metainfo"].endswith("org.ex.fox.metainfo.xml"))
+        log = f"{self.t}/log"; os.makedirs(f"{self.t}/out"); tool = self.ok_tool(f"{self.t}/appimagetool", f'echo "$@" > {log}')
+        M["build"](root, "Fox", "usr/bin/fox", None, "Utility", False, f"{self.t}/out", tool, False, "", None, None, "", False, None, (), None, "", info["metainfo"])
+        self.assertTrue(get(log).startswith("--no-appstream "))
+        M["build"](self.prog_folder(), "Plain", "bin/run", None, "Utility", False, f"{self.t}/out", tool)
+        self.assertNotIn("--no-appstream", get(log))
+        c = " ".join(M["bwrap_cmd"]("bwrap", "/t/ait", None, None, "/a", "/o", "/tmp/w", "x86_64", "/home/u", False, "", ["--no-appstream"]))
+        self.assertIn("/t/ait --no-appstream /a /o", c)
 
     def test_cli_mime_shows_in_the_dry_run(self):
         prog, out, err = self.prog_folder(), io.StringIO(), io.StringIO()
@@ -1311,6 +1347,11 @@ class Window(unittest.TestCase):
         self.w.set_source(b); self.assertEqual(self.w.args_row.get_text(), "")
         self.w.args_row.set_text("--mine"); self.w.set_source(a); self.assertEqual(self.w.args_row.get_text(), "--mine")
         self.w.args_row.set_text("'"); self.w.preview_it(); self.assertEqual(self.alerts[-1].kw["heading"], "Can't preview it")
+
+    def test_the_preview_mentions_a_copied_store_description(self):
+        a = self.folder("a"); put(f"{a}/a.appdata.xml", META_XML)
+        self.w.set_source(a); self.w.preview_it(); self.assertIn("usr/share/metainfo/a.appdata.xml (copied from the program)", self.body(self.alerts[-1]))
+        self.w.set_source(self.folder("b")); self.w.preview_it(); self.assertNotIn("metainfo", self.body(self.alerts[-1]))
 
     def test_a_build_ends_with_a_done_message_that_can_show_the_folder(self):
         import time as _t

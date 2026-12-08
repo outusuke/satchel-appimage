@@ -83,6 +83,19 @@ def desktop_file(ident, name, category, terminal, version="", comment="", mime=(
             + (f"X-AppImage-Version={desktop_text(version)}\n" if version else ""))
 
 
+def copy_metainfo(path, appdir, ident):
+    """Put the program's own store description where appimagetool looks for it (named after the .desktop file), pointing at the
+    .desktop file Satchel makes. A file that is not a readable AppStream description is left out. True when it was copied."""
+    try:
+        with open(path, "rb") as f: raw = f.read(MAX_METAINFO + 1)
+        if len(raw) > MAX_METAINFO or ET.fromstring(raw).tag != "component": return False
+    except (OSError, ET.ParseError): return False
+    raw = re.sub(rb'(<launchable[^>]*type="desktop-id"[^>]*>)[^<]*(</launchable>)', lambda m: m.group(1) + f"{ident}.desktop".encode() + m.group(2), raw)
+    os.makedirs(f"{appdir}/usr/share/metainfo", exist_ok=True)
+    with open(f"{appdir}/usr/share/metainfo/{ident}.appdata.xml", "wb") as f: f.write(raw)
+    return True
+
+
 def usr_layout(src, exe):
     """True when src is an unpacked package: a usr/ tree with share/ in it and a program under usr/ or opt/."""
     return (os.path.isdir(os.path.join(src, "usr", "share"))
@@ -163,7 +176,7 @@ def preview(src, name, exe, icon, category, terminal, version="", comment="", bu
             apprun_script(ident, exe, app_libs(real, exe), usr_layout(real, exe), bundle, None if data is None else data_copies(real, exe, data), args))
 
 
-def make_appdir(src, name, exe, icon, category, terminal, appdir, version="", comment="", bundle=False, log=None, cancel=None, bwrap=None, data=None, mime=(), meta=None, args=""):
+def make_appdir(src, name, exe, icon, category, terminal, appdir, version="", comment="", bundle=False, log=None, cancel=None, bwrap=None, data=None, mime=(), meta=None, args="", metainfo=""):
     """Lay out an AppDir in appdir (must not exist). src is a file or a folder; exe is the program to start,
     relative to the folder (ignored for a single file). With bundle, linuxdeploy copies the libraries the program needs into
     the AppDir. data (None = off, else a list of extra names to copy) makes AppRun use a writable data folder (see apprun_script). Returns the clean name used for files."""
@@ -189,6 +202,7 @@ def make_appdir(src, name, exe, icon, category, terminal, appdir, version="", co
     os.makedirs(f"{appdir}/usr/share/applications", exist_ok=True)
     with open(f"{appdir}/{ident}.desktop", "w") as f: f.write(desktop_file(ident, name, category, terminal, version, comment, mime, meta))
     shutil.copy2(f"{appdir}/{ident}.desktop", f"{appdir}/usr/share/applications/{ident}.desktop")
+    if metainfo: copy_metainfo(metainfo, appdir, ident)
     if bundle: bundle_libraries(appdir, ident, exe, log, cancel, bwrap)
     with open(f"{appdir}/AppRun", "w") as f: f.write(apprun_script(ident, exe, app_libs(src, exe), usr_layout(src, exe), bundle, None if data is None else data_copies(src, exe, data), args))
     os.chmod(f"{appdir}/AppRun", 0o755)

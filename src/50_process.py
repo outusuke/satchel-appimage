@@ -56,10 +56,10 @@ def bwrap_base(bwrap, show, work, arch, home, net, version="", display=False):
     return a + ["--chdir", work, "--"]
 
 
-def bwrap_cmd(bwrap, exe, share, runtime, appdir, out, work, arch, home, net, version=""):
+def bwrap_cmd(bwrap, exe, share, runtime, appdir, out, work, arch, home, net, version="", flags=()):
     """appimagetool inside bubblewrap (see bwrap_base). A tool or runtime file inside your home is shown read-only."""
     return (bwrap_base(bwrap, (share or exe, runtime), work, arch, home, net, version)
-            + [exe, *(["--runtime-file", runtime] if runtime else []), appdir, out])
+            + [exe, *flags, *(["--runtime-file", runtime] if runtime else []), appdir, out])
 
 
 def run_streaming(cmd, env, cwd, log=None, cancel=None, timeout=600, timeout_is_error=True, own_group=True):

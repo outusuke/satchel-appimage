@@ -57,6 +57,8 @@ A program, or a folder it sits in, that is a symbolic link leading outside the p
 
 `--run-args=--no-sandbox` starts the program with those options every time (the window has a **Start options** box). An Electron or Chromium app (VS Code, Discord, Slack and similar) cannot start its own sandbox inside an AppImage, so Satchel finds the `chrome-sandbox` file it carries and fills in `--no-sandbox` by itself; `--run-args=` with nothing after it turns that off.
 
+A package or folder that carries its own store description (an AppStream `.metainfo.xml` or `.appdata.xml` file) has it copied into the AppImage, so software stores and AppImage catalogs can show it. Its link to the desktop file is pointed at the one Satchel makes, and `appimagetool`'s own AppStream check is skipped for it.
+
 `--dry-run` prints the files that would be made and builds nothing. `--try` only starts the program to see that it works.
 
 ## Programs that write next to themselves

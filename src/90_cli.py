@@ -33,7 +33,7 @@ def cli(argv):
     p.add_argument("--uninstall", action="store_true", help="remove what --install made")
     p.add_argument("-v", "--verbose", action="store_true", help="show the output while it runs")
     a = p.parse_args(argv)
-    a.meta = {}
+    a.meta, a.metainfo = {}, ""
     if a.install or a.uninstall:
         try:
             if a.install:
@@ -50,7 +50,7 @@ def cli(argv):
     if not is_package(a.source):
         a.category = a.category or "Utility"
         entry = folder_desktop(a.source) if os.path.isdir(a.source) else {}
-        a.meta = desktop_meta(entry)
+        a.meta, a.metainfo = desktop_meta(entry), find_metainfo(a.source) if os.path.isdir(a.source) else ""
         if not a.mime:
             a.mime = mime_list(entry.get("MimeType", ""))
             if a.mime: print(f"File types found in the folder: {', '.join(a.mime)}", file=sys.stderr)
@@ -68,7 +68,7 @@ def cli(argv):
             return 1
         a.name, a.exe = a.name or info["name"] or hint, a.exe or info["exe"]
         a.icon, a.comment, a.mime = a.icon or info["icon"], a.comment or info["comment"], a.mime or info["mime"]
-        a.meta = info["meta"]
+        a.meta, a.metainfo = info["meta"], info["metainfo"]
         a.category, a.terminal = a.category or info["category"] or "Utility", a.terminal or info["terminal"]
         print(f"From the package or archive: program {a.exe}, name {a.name}" + (f", icon {os.path.relpath(a.icon, root)}" if a.icon else ""),
               file=sys.stderr)
@@ -85,6 +85,7 @@ def cli_run(a):
     if a.writable and not a.writable_data: print("--writable only works together with --writable-data.", file=sys.stderr); return 1
     log = (lambda line: print(line, file=sys.stderr)) if a.verbose else None
     note = packing_notes(a.source, a.exe, a.bundle_libs)
+    if a.metainfo: print(f"Store description found: {os.path.basename(a.metainfo)} (it is copied into the AppImage).", file=sys.stderr)
     args = a.run_args
     if args is None:
         args = electron_args(a.source) if os.path.isdir(a.source) else ""
@@ -103,7 +104,7 @@ def cli_run(a):
             print(text)
             if note: print(note, file=sys.stderr)
             return 0 if ok else 1
-        print(build(a.source, name, a.exe, a.icon, a.category, a.terminal, os.path.abspath(a.out), None, a.sandbox, a.version, log, None, a.comment, a.bundle_libs, data, a.mime, a.meta, args))
+        print(build(a.source, name, a.exe, a.icon, a.category, a.terminal, os.path.abspath(a.out), None, a.sandbox, a.version, log, None, a.comment, a.bundle_libs, data, a.mime, a.meta, args, a.metainfo))
     except BuildError as e:
         print(e, file=sys.stderr)
         return 1
